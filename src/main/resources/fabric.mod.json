@@ -31,9 +31,10 @@
     "seasons.mixins.json"
   ],
   "depends": {
-    "fabricloader": ">=0.14.8",
-    "fabric": ">=0.83.0",
-    "minecraft": ">=1.21"
+    "fabricloader": ">=0.20.1",
+    "fabric-api": "*",
+    "minecraft": ">=26.4",
+    "java": ">=25"
   },
   "custom": {
     "modmenu": {

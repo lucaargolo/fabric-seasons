@@ -2,15 +2,16 @@ package io.github.lucaargolo.seasons.utils;
 
 import io.github.lucaargolo.seasons.FabricSeasons;
 import io.github.lucaargolo.seasons.resources.CropConfigs;
-import net.minecraft.block.Block;
-import net.minecraft.block.BlockState;
-import net.minecraft.block.Fertilizable;
-import net.minecraft.registry.Registries;
-import net.minecraft.server.world.ServerWorld;
-import net.minecraft.util.Identifier;
-import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.random.Random;
-import net.minecraft.world.LightType;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.LightLayer;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.BonemealableBlock;
+import net.minecraft.world.level.block.BonemealSource;
+import net.minecraft.world.level.block.state.BlockState;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 public class FertilizableUtil {
@@ -18,7 +19,7 @@ public class FertilizableUtil {
     private static boolean seasons$shouldInject = true;
 
     @SuppressWarnings("deprecation")
-    public static <F extends Block & Fertilizable> void randomTickInject(F fertilizable, BlockState state, ServerWorld world, BlockPos pos, Random random, CallbackInfo ci) {
+    public static <F extends Block & BonemealableBlock> void randomTickInject(F fertilizable, BlockState state, ServerLevel world, BlockPos pos, RandomSource random, CallbackInfo ci) {
         if(FabricSeasons.CONFIG.isSeasonMessingCrops() && seasons$shouldInject) {
             float multiplier = 1f + getMultiplier(world, pos, state);
             while(multiplier > 0f) {
@@ -35,7 +36,7 @@ public class FertilizableUtil {
         }
     }
 
-    public static <F extends Block & Fertilizable> void growInject(F fertilizable, ServerWorld world, Random random, BlockPos pos, BlockState state, CallbackInfo ci) {
+    public static <F extends Block & BonemealableBlock> void growInject(F fertilizable, ServerLevel world, RandomSource random, BlockPos pos, BlockState state, BonemealSource source, CallbackInfo ci) {
         if(FabricSeasons.CONFIG.isSeasonMessingBonemeal() && seasons$shouldInject) {
             float multiplier = 1f + getMultiplier(world, pos, state);
             while(multiplier > 0f) {
@@ -43,21 +44,21 @@ public class FertilizableUtil {
                 float rand = random.nextFloat();
                 if(multiplier >= rand) {
                     seasons$shouldInject = false;
-                    fertilizable.grow(world, random, pos, state);
+                    fertilizable.performBonemeal(world, random, pos, state, source);
                 }
             }
             seasons$shouldInject = true;
             ci.cancel();
         }
     }
-    public static float getMultiplier(ServerWorld world, BlockPos pos, BlockState state) {
+    public static float getMultiplier(ServerLevel world, BlockPos pos, BlockState state) {
         float multiplier;
-        if(FabricSeasons.CONFIG.doCropsGrowsNormallyUnderground() && world.getLightLevel(LightType.SKY, pos) == 0) {
+        if(FabricSeasons.CONFIG.doCropsGrowsNormallyUnderground() && world.getBrightness(LightLayer.SKY, pos) == 0) {
             //Plant is not being affected by seasons
             multiplier = 1f;
         }else{
             //Plant is being affected by warmest greenhouse season or the current one
-            Identifier cropIdentifier = Registries.BLOCK.getId(state.getBlock());
+            Identifier cropIdentifier = BuiltInRegistries.BLOCK.getKey(state.getBlock());
             Season warmestSeason = GreenhouseCache.test(world, pos);
             multiplier = CropConfigs.getSeasonCropMultiplier(cropIdentifier, warmestSeason);
         }

@@ -23,26 +23,25 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
-import net.fabricmc.fabric.api.resource.ResourceManagerHelper;
+import net.fabricmc.fabric.api.resource.v1.ResourceLoader;
 import net.fabricmc.loader.api.FabricLoader;
-import net.minecraft.block.Block;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.network.ClientPlayerEntity;
-import net.minecraft.item.BlockItem;
-import net.minecraft.item.Item;
-import net.minecraft.registry.Registries;
-import net.minecraft.registry.RegistryKey;
-import net.minecraft.registry.RegistryKeys;
-import net.minecraft.registry.entry.RegistryEntry;
-import net.minecraft.registry.tag.TagKey;
-import net.minecraft.resource.ResourceType;
-import net.minecraft.server.world.ServerWorld;
-import net.minecraft.util.Identifier;
-import net.minecraft.util.Pair;
-import net.minecraft.util.math.BlockPos;
-import net.minecraft.world.World;
-import net.minecraft.world.biome.Biome;
-import net.minecraft.world.biome.BiomeKeys;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.packs.PackType;
+import net.minecraft.tags.TagKey;
+import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.Biomes;
+import net.minecraft.world.level.block.Block;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -102,7 +101,7 @@ public class FabricSeasons implements ModInitializer {
 
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
             SEEDS_MAP.clear();
-            Registries.ITEM.forEach(item -> {
+            BuiltInRegistries.ITEM.forEach(item -> {
                 if (item instanceof BlockItem) {
                     Block block = ((BlockItem) item).getBlock();
                     if (block instanceof SeasonalFertilizable) {
@@ -112,7 +111,7 @@ public class FabricSeasons implements ModInitializer {
             });
         });
 
-        PayloadTypeRegistry.playS2C().register(UpdateCropsPaycket.ID, UpdateCropsPaycket.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(UpdateCropsPaycket.ID, UpdateCropsPaycket.CODEC);
         ServerLifecycleEvents.SYNC_DATA_PACK_CONTENTS.register((player, joined) -> {
             ServerPlayNetworking.send(player, UpdateCropsPaycket.fromConfig(CropConfigs.getDefaultCropConfig(), CropConfigs.getCropConfigMap()));
         });
@@ -122,19 +121,19 @@ public class FabricSeasons implements ModInitializer {
             temporaryMeltableCache.clear();
         });
 
-        PayloadTypeRegistry.playS2C().register(ConfigSyncPacket.ID, ConfigSyncPacket.CODEC);
-        PayloadTypeRegistry.playC2S().register(ConfigSyncPacket.ID, ConfigSyncPacket.CODEC);
+        PayloadTypeRegistry.clientboundPlay().register(ConfigSyncPacket.ID, ConfigSyncPacket.CODEC);
+        PayloadTypeRegistry.serverboundPlay().register(ConfigSyncPacket.ID, ConfigSyncPacket.CODEC);
 
         ServerPlayNetworking.registerGlobalReceiver(ConfigSyncPacket.ID, (payload, context) -> {
             String configJson = GSON.toJson(JsonParser.parseString(GSON.toJson(CONFIG)));
             ServerPlayNetworking.send(context.player(), new ConfigSyncPacket(configJson));
         });
 
-        ResourceManagerHelper.get(ResourceType.SERVER_DATA).registerReloadListener(new CropConfigs());
+        ResourceLoader.get(PackType.SERVER_DATA).registerReloadListener(identifier("crop_configs"), new CropConfigs());
     }
 
     public static Identifier identifier(String path) {
-        return Identifier.of(MOD_ID, path);
+        return Identifier.fromNamespaceAndPath(MOD_ID, path);
     }
 
     public static void setMeltable(BlockPos blockPos) {
@@ -145,20 +144,27 @@ public class FabricSeasons implements ModInitializer {
         return temporaryMeltableCache.contains(blockPos.asLong());
     }
 
-    public static PlacedMeltablesState getPlacedMeltablesState(ServerWorld world) {
-        return world.getPersistentStateManager().getOrCreate(PlacedMeltablesState.getPersistentStateType(), "seasons_placed_meltables");
+    public static PlacedMeltablesState getPlacedMeltablesState(ServerLevel world) {
+        return world.getDataStorage().computeIfAbsent(PlacedMeltablesState.TYPE);
     }
 
-    public static ReplacedMeltablesState getReplacedMeltablesState(ServerWorld world) {
-        return world.getPersistentStateManager().getOrCreate(ReplacedMeltablesState.getPersistentStateType(), "seasons_replaced_meltables");
+    public static ReplacedMeltablesState getReplacedMeltablesState(ServerLevel world) {
+        return world.getDataStorage().computeIfAbsent(ReplacedMeltablesState.TYPE);
     }
 
-    public static long getTimeToNextSeason(World world) {
+    /**
+     * Seasons follow the overworld clock in every dimension, like the shared day time did before 26.1.
+     */
+    public static long getYearTime(Level world) {
+        return world.getOverworldClockTime();
+    }
+
+    public static long getTimeToNextSeason(Level world) {
         long springLength = CONFIG.getSpringLength();
         long summerLength = CONFIG.getSummerLength();
         long fallLength = CONFIG.getFallLength();
         long winterLength = CONFIG.getWinterLength();
-        RegistryKey<World> dimension = world.getRegistryKey();
+        ResourceKey<Level> dimension = world.dimension();
         if (CONFIG.isValidInDimension(dimension) && !CONFIG.isSeasonLocked()) {
             if(CONFIG.isSeasonTiedWithSystemTime()) {
                 return getTimeToNextSystemSeason() * 24000;
@@ -180,7 +186,7 @@ public class FabricSeasons implements ModInitializer {
             long season2LimitYTD = season1LimitYTD + seasonLengthArray[(startSeasonIndex + 1) % 4];
             long season3LimitYTD = season2LimitYTD + seasonLengthArray[(startSeasonIndex + 2) % 4];
             long yearLength = season3LimitYTD + seasonLengthArray[(startSeasonIndex + 3) % 4];
-            long timeOfYear = world.getTimeOfDay() % yearLength;
+            long timeOfYear = getYearTime(world) % yearLength;
 
             if(currentSeason == seasonArray[startSeasonIndex]) {
                 return season1LimitYTD - timeOfYear;
@@ -195,8 +201,8 @@ public class FabricSeasons implements ModInitializer {
         return Long.MAX_VALUE;
     }
 
-    public static Season getNextSeason(World world, Season currentSeason) {
-        RegistryKey<World> dimension = world.getRegistryKey();
+    public static Season getNextSeason(Level world, Season currentSeason) {
+        ResourceKey<Level> dimension = world.dimension();
         if (CONFIG.isValidInDimension(dimension)) {
             if(CONFIG.isSeasonLocked()) {
                 return CONFIG.getLockedSeason();
@@ -215,12 +221,12 @@ public class FabricSeasons implements ModInitializer {
         return Season.SPRING;
     }
 
-    public static Season getCurrentSeason(World world) {
+    public static Season getCurrentSeason(Level world) {
         long springLength = CONFIG.getSpringLength();
         long summerLength = CONFIG.getSummerLength();
         long fallLength = CONFIG.getFallLength();
         long winterLength = CONFIG.getWinterLength();
-        RegistryKey<World> dimension = world.getRegistryKey();
+        ResourceKey<Level> dimension = world.dimension();
         if (CONFIG.isValidInDimension(dimension)) {
             if(CONFIG.isSeasonLocked()) {
                 return CONFIG.getLockedSeason();
@@ -241,7 +247,7 @@ public class FabricSeasons implements ModInitializer {
                 long season2LimitYTD = season1LimitYTD + seasonLengthArray[(startSeasonIndex + 1) % 4];
                 long season3LimitYTD = season2LimitYTD + seasonLengthArray[(startSeasonIndex + 2) % 4];
                 long yearLength = season3LimitYTD + seasonLengthArray[(startSeasonIndex + 3) % 4];
-                long timeOfYear = world.getTimeOfDay() % yearLength;
+                long timeOfYear = getYearTime(world) % yearLength;
 
                 if(timeOfYear < season1LimitYTD) {
                     return seasonArray[startSeasonIndex];
@@ -259,10 +265,10 @@ public class FabricSeasons implements ModInitializer {
 
     @Environment(EnvType.CLIENT)
     public static Season getCurrentSeason() {
-        MinecraftClient client = MinecraftClient.getInstance();
-        ClientPlayerEntity player = client.player;
-        if(player != null && player.getWorld() != null) {
-            return getCurrentSeason(player.getWorld());
+        Minecraft client = Minecraft.getInstance();
+        LocalPlayer player = client.player;
+        if(player != null && player.level() != null) {
+            return getCurrentSeason(player.level());
         }
         return Season.SPRING;
     }
@@ -339,75 +345,77 @@ public class FabricSeasons implements ModInitializer {
         return season;
     }
 
-    private static final TagKey<Biome> IGNORED_CATEGORIES_TAG = TagKey.of(RegistryKeys.BIOME, FabricSeasons.identifier("ignored"));
+    private static final TagKey<Biome> IGNORED_CATEGORIES_TAG = TagKey.create(Registries.BIOME, FabricSeasons.identifier("ignored"));
 
-    public static void injectBiomeTemperature(RegistryEntry<Biome> entry, World world) {
-        if(entry.isIn(IGNORED_CATEGORIES_TAG))
+    public static void injectBiomeTemperature(Holder<Biome> entry, Level world) {
+        if(entry.is(IGNORED_CATEGORIES_TAG))
             return;
 
         // legacy, prefer use of tag where possible
         Biome biome = entry.value();
-        Identifier biomeId = entry.getKey().orElse(BiomeKeys.PLAINS).getValue();
+        Identifier biomeId = entry.unwrapKey().orElse(Biomes.PLAINS).identifier();
         if(!CONFIG.doTemperatureChanges(biomeId)) return;
 
-        Biome.Weather currentWeather = biome.weather;
-        Biome.Weather originalWeather = ((BiomeMixed) (Object) biome).getOriginalWeather();
+        Biome.ClimateSettings currentWeather = biome.climateSettings;
+        Biome.ClimateSettings originalWeather = ((BiomeMixed) (Object) biome).getOriginalWeather();
         if (originalWeather == null) {
-            originalWeather = new Biome.Weather(currentWeather.hasPrecipitation(), currentWeather.temperature(), currentWeather.temperatureModifier(), currentWeather.downfall());
+            originalWeather = new Biome.ClimateSettings(currentWeather.hasPrecipitation(), currentWeather.temperature(), currentWeather.temperatureModifier(), currentWeather.downfall());
             ((BiomeMixed) (Object) biome).setOriginalWeather(originalWeather);
         }
         Season season = FabricSeasons.getCurrentSeason(world);
 
-        Pair<Boolean, Float> modifiedWeather = getSeasonWeather(season, biomeId, originalWeather.hasPrecipitation, originalWeather.temperature);
-        currentWeather.hasPrecipitation = modifiedWeather.getLeft();
-        currentWeather.temperature = modifiedWeather.getRight();
+        SeasonWeather modifiedWeather = getSeasonWeather(season, biomeId, originalWeather.hasPrecipitation, originalWeather.temperature);
+        currentWeather.hasPrecipitation = modifiedWeather.hasPrecipitation();
+        currentWeather.temperature = modifiedWeather.temperature();
     }
 
-    public static Pair<Boolean, Float> getSeasonWeather(Season season, Identifier biomeId, Boolean hasPrecipitation, float temp) {
+    public record SeasonWeather(boolean hasPrecipitation, float temperature) {}
+
+    public static SeasonWeather getSeasonWeather(Season season, Identifier biomeId, Boolean hasPrecipitation, float temp) {
         if(!CONFIG.doTemperatureChanges(biomeId)) {
-            return new Pair<>(hasPrecipitation, temp);
+            return new SeasonWeather(hasPrecipitation, temp);
         }
         if(CONFIG.isSnowForcedInBiome(biomeId) && season == Season.WINTER) {
-            return new Pair<>(hasPrecipitation, 0.14f);
+            return new SeasonWeather(hasPrecipitation, 0.14f);
         }else if(temp <= -0.51) {
             //Permanently Frozen Biomes
             return switch (season) {
-                case SPRING -> CONFIG.isFallAndSpringReversed() ? new Pair<>(hasPrecipitation, temp - 0.3f) : new Pair<>(hasPrecipitation, temp);
-                case SUMMER -> new Pair<>(hasPrecipitation, temp + 0.84f);
-                case WINTER -> new Pair<>(hasPrecipitation, temp - 0.7f);
-                case FALL -> CONFIG.isFallAndSpringReversed() ? new Pair<>(hasPrecipitation, temp) : new Pair<>(hasPrecipitation, temp - 0.3f);
+                case SPRING -> CONFIG.isFallAndSpringReversed() ? new SeasonWeather(hasPrecipitation, temp - 0.3f) : new SeasonWeather(hasPrecipitation, temp);
+                case SUMMER -> new SeasonWeather(hasPrecipitation, temp + 0.84f);
+                case WINTER -> new SeasonWeather(hasPrecipitation, temp - 0.7f);
+                case FALL -> CONFIG.isFallAndSpringReversed() ? new SeasonWeather(hasPrecipitation, temp) : new SeasonWeather(hasPrecipitation, temp - 0.3f);
             };
         }else if(temp <= 0.15) {
             //Usually Frozen Biomes
             return switch (season) {
-                case SPRING -> CONFIG.isFallAndSpringReversed() ? new Pair<>(hasPrecipitation, temp - 0.25f) : new Pair<>(hasPrecipitation, temp);
-                case SUMMER -> new Pair<>(hasPrecipitation, temp + (CONFIG.shouldSnowyBiomesMeltInSummer() ? 0.66f : 0f));
-                case WINTER -> new Pair<>(hasPrecipitation, temp - 0.75f);
-                case FALL -> CONFIG.isFallAndSpringReversed() ? new Pair<>(hasPrecipitation, temp) : new Pair<>(hasPrecipitation, temp - 0.25f);
+                case SPRING -> CONFIG.isFallAndSpringReversed() ? new SeasonWeather(hasPrecipitation, temp - 0.25f) : new SeasonWeather(hasPrecipitation, temp);
+                case SUMMER -> new SeasonWeather(hasPrecipitation, temp + (CONFIG.shouldSnowyBiomesMeltInSummer() ? 0.66f : 0f));
+                case WINTER -> new SeasonWeather(hasPrecipitation, temp - 0.75f);
+                case FALL -> CONFIG.isFallAndSpringReversed() ? new SeasonWeather(hasPrecipitation, temp) : new SeasonWeather(hasPrecipitation, temp - 0.25f);
             };
         }else if(temp <= 0.49) {
             //Temparate Biomes
             return switch (season) {
-                case SPRING -> CONFIG.isFallAndSpringReversed() ? new Pair<>(hasPrecipitation, temp - 0.16f) : new Pair<>(hasPrecipitation, temp);
-                case SUMMER -> new Pair<>(hasPrecipitation, temp + 0.66f);
-                case WINTER -> new Pair<>(hasPrecipitation, temp - 0.8f);
-                case FALL  -> CONFIG.isFallAndSpringReversed() ? new Pair<>(hasPrecipitation, temp) : new Pair<>(hasPrecipitation, temp - 0.16f);
+                case SPRING -> CONFIG.isFallAndSpringReversed() ? new SeasonWeather(hasPrecipitation, temp - 0.16f) : new SeasonWeather(hasPrecipitation, temp);
+                case SUMMER -> new SeasonWeather(hasPrecipitation, temp + 0.66f);
+                case WINTER -> new SeasonWeather(hasPrecipitation, temp - 0.8f);
+                case FALL  -> CONFIG.isFallAndSpringReversed() ? new SeasonWeather(hasPrecipitation, temp) : new SeasonWeather(hasPrecipitation, temp - 0.16f);
             };
         }else if(temp <= 0.79) {
             //Usually Ice Free Biomes
             return switch (season) {
-                case SPRING -> CONFIG.isFallAndSpringReversed() ? new Pair<>(hasPrecipitation, temp - 0.34f) : new Pair<>(hasPrecipitation, temp);
-                case SUMMER -> new Pair<>(hasPrecipitation, temp + 0.46f);
-                case WINTER -> new Pair<>(hasPrecipitation, temp - 0.56f);
-                case FALL -> CONFIG.isFallAndSpringReversed() ? new Pair<>(hasPrecipitation, temp) : new Pair<>(hasPrecipitation, temp - 0.34f);
+                case SPRING -> CONFIG.isFallAndSpringReversed() ? new SeasonWeather(hasPrecipitation, temp - 0.34f) : new SeasonWeather(hasPrecipitation, temp);
+                case SUMMER -> new SeasonWeather(hasPrecipitation, temp + 0.46f);
+                case WINTER -> new SeasonWeather(hasPrecipitation, temp - 0.56f);
+                case FALL -> CONFIG.isFallAndSpringReversed() ? new SeasonWeather(hasPrecipitation, temp) : new SeasonWeather(hasPrecipitation, temp - 0.34f);
             };
         }else{
             // Ice Free Biomes
             return switch (season) {
-                case SPRING -> CONFIG.isFallAndSpringReversed() ? new Pair<>(hasPrecipitation, temp - 0.34f) : new Pair<>(hasPrecipitation, temp);
-                case SUMMER -> new Pair<>(hasPrecipitation, temp + 0.4f);
-                case WINTER -> new Pair<>(true, temp - 0.64f);
-                case FALL -> CONFIG.isFallAndSpringReversed() ? new Pair<>(hasPrecipitation, temp) : new Pair<>(hasPrecipitation, temp - 0.34f);
+                case SPRING -> CONFIG.isFallAndSpringReversed() ? new SeasonWeather(hasPrecipitation, temp - 0.34f) : new SeasonWeather(hasPrecipitation, temp);
+                case SUMMER -> new SeasonWeather(hasPrecipitation, temp + 0.4f);
+                case WINTER -> new SeasonWeather(true, temp - 0.64f);
+                case FALL -> CONFIG.isFallAndSpringReversed() ? new SeasonWeather(hasPrecipitation, temp) : new SeasonWeather(hasPrecipitation, temp - 0.34f);
             };
         }
     }

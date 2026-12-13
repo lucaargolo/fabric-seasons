@@ -3,21 +3,25 @@ package io.github.lucaargolo.seasons.commands;
 import com.mojang.brigadier.CommandDispatcher;
 import io.github.lucaargolo.seasons.FabricSeasons;
 import io.github.lucaargolo.seasons.utils.Season;
-import net.minecraft.server.command.CommandManager;
-import net.minecraft.server.command.ServerCommandSource;
-import net.minecraft.server.command.TimeCommand;
-import net.minecraft.server.world.ServerWorld;
-import net.minecraft.text.Text;
-import net.minecraft.world.World;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.CommandPermissionLevels;
+import net.minecraft.commands.Commands;
+import net.minecraft.core.Holder;
+import net.minecraft.world.clock.ServerClockManager;
+import net.minecraft.world.clock.WorldClock;
+import net.minecraft.world.clock.WorldClocks;
+import net.minecraft.network.chat.Component;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.Level;
 
 public class SeasonCommand {
 
-    public static void register(CommandDispatcher<ServerCommandSource> dispatcher) {
-        dispatcher.register(CommandManager.literal("season")
-            .then(CommandManager.literal("set").requires((source) -> source.hasPermissionLevel(2))
-                .then(CommandManager.literal("spring")
+    public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
+        dispatcher.register(Commands.literal("season")
+            .then(Commands.literal("set").requires(Commands.hasPermission(CommandPermissionLevels.LEVEL_GAMEMASTERS))
+                .then(Commands.literal("spring")
                     .executes(
-                        context -> TimeCommand.executeSet(context.getSource(),
+                        context -> setYearTime(context.getSource(),
                         switch(FabricSeasons.CONFIG.getStartingSeason()) {
                             case SPRING -> 0;
                             case WINTER -> FabricSeasons.CONFIG.getWinterLength();
@@ -26,8 +30,8 @@ public class SeasonCommand {
                         }
                     ))
                 )
-                .then(CommandManager.literal("summer")
-                    .executes(context -> TimeCommand.executeSet(
+                .then(Commands.literal("summer")
+                    .executes(context -> setYearTime(
                         context.getSource(),
                         switch(FabricSeasons.CONFIG.getStartingSeason()) {
                             case SUMMER -> 0;
@@ -37,8 +41,8 @@ public class SeasonCommand {
                         }
                     ))
                 )
-                .then(CommandManager.literal("fall")
-                    .executes(context -> TimeCommand.executeSet(
+                .then(Commands.literal("fall")
+                    .executes(context -> setYearTime(
                         context.getSource(),
                         switch(FabricSeasons.CONFIG.getStartingSeason()) {
                             case FALL -> 0;
@@ -48,8 +52,8 @@ public class SeasonCommand {
                         }
                     ))
                 )
-                .then(CommandManager.literal("winter")
-                    .executes(context -> TimeCommand.executeSet(
+                .then(Commands.literal("winter")
+                    .executes(context -> setYearTime(
                         context.getSource(),
                         switch(FabricSeasons.CONFIG.getStartingSeason()) {
                             case WINTER -> 0;
@@ -60,28 +64,28 @@ public class SeasonCommand {
                     ))
                 )
             )
-            .then(CommandManager.literal("query")
+            .then(Commands.literal("query")
                 .executes(context -> {
-                    World world = context.getSource().getWorld();
+                    Level world = context.getSource().getLevel();
                     Season currentSeason = FabricSeasons.getCurrentSeason(world);
                     Season nextSeason = FabricSeasons.getNextSeason(world, currentSeason);
                     long ticksLeft = FabricSeasons.getTimeToNextSeason(world);
-                    context.getSource().sendFeedback(() -> Text.translatable("commands.seasons.query_1",
-                            Text.translatable(currentSeason.getTranslationKey()).formatted(currentSeason.getFormatting())
+                    context.getSource().sendSuccess(() -> Component.translatable("commands.seasons.query_1",
+                            Component.translatable(currentSeason.getTranslationKey()).withStyle(currentSeason.getFormatting())
                     ), false);
-                    context.getSource().sendFeedback(() -> Text.translatable("commands.seasons.query_2",
+                    context.getSource().sendSuccess(() -> Component.translatable("commands.seasons.query_2",
                             Long.toString(ticksLeft/24000L),
                             Long.toString(ticksLeft),
-                            Text.translatable(nextSeason.getTranslationKey()).formatted(nextSeason.getFormatting())
+                            Component.translatable(nextSeason.getTranslationKey()).withStyle(nextSeason.getFormatting())
                     ), false);
                     return currentSeason.ordinal();
                 })
             )
-            .then(CommandManager.literal("skip").requires((source) -> source.hasPermissionLevel(2))
-                .executes(context -> executeLongAdd(context.getSource(), FabricSeasons.getTimeToNextSeason(context.getSource().getWorld())))
-                .then(CommandManager.literal("spring")
+            .then(Commands.literal("skip").requires(Commands.hasPermission(CommandPermissionLevels.LEVEL_GAMEMASTERS))
+                .executes(context -> executeLongAdd(context.getSource(), FabricSeasons.getTimeToNextSeason(context.getSource().getLevel())))
+                .then(Commands.literal("spring")
                     .executes(context -> {
-                        World world = context.getSource().getWorld();
+                        Level world = context.getSource().getLevel();
                         Season season = FabricSeasons.getCurrentSeason(world);
                         return switch (season) {
                             case SPRING -> executeLongAdd(context.getSource(), FabricSeasons.getTimeToNextSeason(world) + Season.SUMMER.getSeasonLength() + Season.FALL.getSeasonLength() + Season.WINTER.getSeasonLength());
@@ -91,9 +95,9 @@ public class SeasonCommand {
                         };
                     })
                 )
-                .then(CommandManager.literal("summer")
+                .then(Commands.literal("summer")
                     .executes(context -> {
-                        World world = context.getSource().getWorld();
+                        Level world = context.getSource().getLevel();
                         Season season = FabricSeasons.getCurrentSeason(world);
                         return switch (season) {
                             case SPRING -> executeLongAdd(context.getSource(), FabricSeasons.getTimeToNextSeason(world));
@@ -103,9 +107,9 @@ public class SeasonCommand {
                         };
                     })
                 )
-                .then(CommandManager.literal("fall")
+                .then(Commands.literal("fall")
                     .executes(context -> {
-                        World world = context.getSource().getWorld();
+                        Level world = context.getSource().getLevel();
                         Season season = FabricSeasons.getCurrentSeason(world);
                         return switch (season) {
                             case SPRING -> executeLongAdd(context.getSource(), FabricSeasons.getTimeToNextSeason(world) + Season.SUMMER.getSeasonLength());
@@ -115,9 +119,9 @@ public class SeasonCommand {
                         };
                     })
                 )
-                .then(CommandManager.literal("winter")
+                .then(Commands.literal("winter")
                     .executes(context -> {
-                        World world = context.getSource().getWorld();
+                        Level world = context.getSource().getLevel();
                         Season season = FabricSeasons.getCurrentSeason(world);
                         return switch (season) {
                             case SPRING -> executeLongAdd(context.getSource(), FabricSeasons.getTimeToNextSeason(world) + Season.SUMMER.getSeasonLength() + Season.FALL.getSeasonLength());
@@ -131,15 +135,27 @@ public class SeasonCommand {
         );
     }
 
-    public static int executeLongAdd(ServerCommandSource source, long time) {
+    private static Holder<WorldClock> overworldClock(CommandSourceStack source) {
+        return source.getServer().registryAccess().getOrThrow(WorldClocks.OVERWORLD);
+    }
 
-        for (ServerWorld serverWorld : source.getServer().getWorlds()) {
-            serverWorld.setTimeOfDay(serverWorld.getTimeOfDay() + time);
-        }
+    /**
+     * Sets the overworld clock, which drives the season in every dimension.
+     */
+    public static int setYearTime(CommandSourceStack source, long time) {
+        Holder<WorldClock> clock = overworldClock(source);
+        source.getServer().clockManager().setTotalTicks(clock, time);
+        source.sendSuccess(() -> Component.translatable("commands.time.set.absolute", clock.getRegisteredName(), time), true);
+        return (int) (time % 24000L);
+    }
 
-        int i = (int) (source.getWorld().getTimeOfDay() % 24000L);
-        source.sendFeedback(() -> Text.translatable("commands.time.set", i), true);
-        return i;
+    public static int executeLongAdd(CommandSourceStack source, long time) {
+        ServerClockManager clocks = source.getServer().clockManager();
+        Holder<WorldClock> clock = overworldClock(source);
+        long total = clocks.getInstance(clock).totalTicks() + time;
+        clocks.setTotalTicks(clock, total);
+        source.sendSuccess(() -> Component.translatable("commands.time.set.absolute", clock.getRegisteredName(), total), true);
+        return (int) (total % 24000L);
     }
 
 }

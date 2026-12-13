@@ -6,20 +6,18 @@ import com.mojang.serialization.JsonOps;
 import io.github.lucaargolo.seasons.FabricSeasons;
 import io.github.lucaargolo.seasons.utils.CropConfig;
 import io.github.lucaargolo.seasons.utils.Season;
-import net.fabricmc.fabric.api.resource.SimpleSynchronousResourceReloadListener;
-import net.minecraft.network.PacketByteBuf;
-import net.minecraft.network.RegistryByteBuf;
-import net.minecraft.resource.Resource;
-import net.minecraft.resource.ResourceManager;
-import net.minecraft.util.Identifier;
-
+import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.packs.resources.Resource;
+import net.minecraft.server.packs.resources.ResourceManager;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 
 import static io.github.lucaargolo.seasons.FabricSeasons.MOD_NAME;
 
-public class CropConfigs implements SimpleSynchronousResourceReloadListener {
+public class CropConfigs implements ResourceManagerReloadListener {
 
     private static final CropConfig DEFAULT = new CropConfig(1.0f, 0.8f, 0.6f, 0f);
     private static CropConfig defaultCropConfig = DEFAULT;
@@ -43,7 +41,7 @@ public class CropConfigs implements SimpleSynchronousResourceReloadListener {
         return defaultCropConfig;
     }
 
-    public static void toBuf(RegistryByteBuf buf) {
+    public static void toBuf(RegistryFriendlyByteBuf buf) {
         buf.writeInt(cropConfigMap.size());
         cropConfigMap.forEach((id, config) -> {
             buf.writeIdentifier(id);
@@ -51,7 +49,7 @@ public class CropConfigs implements SimpleSynchronousResourceReloadListener {
         });
     }
     
-    public static HashMap<Identifier, CropConfig> fromBuf(RegistryByteBuf buf) {
+    public static HashMap<Identifier, CropConfig> fromBuf(RegistryFriendlyByteBuf buf) {
         HashMap<Identifier, CropConfig> cropConfigMap = new HashMap<>();
         int size = buf.readInt();
         for (int i = 0; i < size; i++) {
@@ -63,28 +61,26 @@ public class CropConfigs implements SimpleSynchronousResourceReloadListener {
     public static HashMap<Identifier, CropConfig> getCropConfigMap() {
         return cropConfigMap;
     }
-    
-    @Override
     public Identifier getFabricId() {
         return FabricSeasons.identifier("crop_configs");
     }
 
     @Override
-    public void reload(ResourceManager manager) {
+    public void onResourceManagerReload(ResourceManager manager) {
         try {
             Resource resource = manager.getResource(FabricSeasons.identifier("hardcoded/crop/default.json")).orElseThrow();
-            JsonElement input = JsonParser.parseReader(new InputStreamReader(resource.getInputStream(), StandardCharsets.UTF_8));
+            JsonElement input = JsonParser.parseReader(new InputStreamReader(resource.open(), StandardCharsets.UTF_8));
             defaultCropConfig = CropConfig.CODEC.parse(JsonOps.INSTANCE, input.getAsJsonObject()).getOrThrow();
         } catch (Exception e) {
             FabricSeasons.LOGGER.error("[" + MOD_NAME + "] Failed to load hardcoded grass colors", e);
         }
         
         cropConfigMap.clear();
-        manager.findResources("seasons/crop", id -> id.getPath().endsWith(".json")).forEach((id, resource) -> {
+        manager.listResources("seasons/crop", id -> id.getPath().endsWith(".json")).forEach((id, resource) -> {
             String[] split = id.getPath().split("/");
-            Identifier cropIdentifier = Identifier.of(id.getNamespace(), split[split.length - 1].replace(".json", ""));
+            Identifier cropIdentifier = Identifier.fromNamespaceAndPath(id.getNamespace(), split[split.length - 1].replace(".json", ""));
             try {
-                JsonElement input = JsonParser.parseReader(new InputStreamReader(resource.getInputStream(), StandardCharsets.UTF_8));
+                JsonElement input = JsonParser.parseReader(new InputStreamReader(resource.open(), StandardCharsets.UTF_8));
                 CropConfig config = CropConfig.CODEC.parse(JsonOps.INSTANCE, input.getAsJsonObject()).getOrThrow();
                 cropConfigMap.put(cropIdentifier, config);
             } catch (Exception e) {

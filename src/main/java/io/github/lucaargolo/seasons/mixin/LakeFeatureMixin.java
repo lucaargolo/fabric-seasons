@@ -1,27 +1,23 @@
 package io.github.lucaargolo.seasons.mixin;
 
 import io.github.lucaargolo.seasons.FabricSeasons;
-import net.minecraft.block.BlockState;
-import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.random.Random;
-import net.minecraft.world.StructureWorldAccess;
-import net.minecraft.world.gen.feature.DefaultFeatureConfig;
-import net.minecraft.world.gen.feature.LakeFeature;
-import net.minecraft.world.gen.feature.util.FeatureContext;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.levelgen.feature.LakeFeature;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
-import org.spongepowered.asm.mixin.injection.callback.LocalCapture;
+import org.spongepowered.asm.mixin.injection.ModifyArg;
 
-@SuppressWarnings("deprecation")
+/**
+ * Marks the ice that frozen lakes generate with as meltable.
+ */
 @Mixin(LakeFeature.class)
 public class LakeFeatureMixin {
 
-    @SuppressWarnings("InvalidInjectorMethodSignature")
-    @Inject(at = @At(value = "INVOKE", target = "Lnet/minecraft/world/StructureWorldAccess;setBlockState(Lnet/minecraft/util/math/BlockPos;Lnet/minecraft/block/BlockState;I)Z", ordinal = 2), method = "generate", locals = LocalCapture.CAPTURE_FAILSOFT)
-    public void setMeltableIce(FeatureContext<DefaultFeatureConfig> context, CallbackInfoReturnable<Boolean> cir, BlockPos blockPos, StructureWorldAccess structureWorldAccess, Random random, LakeFeature.Config config, boolean[] bls, int i, BlockState blockState, BlockState blockState2, int t, int u, int v, BlockPos blockPos4) {
-        FabricSeasons.setMeltable(blockPos4);
+    // The third setBlock call in place() is the one that freezes the lake surface.
+    @ModifyArg(method = "place", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/WorldGenLevel;setBlock(Lnet/minecraft/core/BlockPos;Lnet/minecraft/world/level/block/state/BlockState;I)Z", ordinal = 2), index = 0)
+    private BlockPos setMeltableIce(BlockPos icePos) {
+        FabricSeasons.setMeltable(icePos);
+        return icePos;
     }
 
 }

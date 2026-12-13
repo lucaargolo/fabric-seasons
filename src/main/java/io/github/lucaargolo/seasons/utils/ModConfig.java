@@ -1,10 +1,9 @@
 package io.github.lucaargolo.seasons.utils;
 
-import net.minecraft.registry.RegistryKey;
-import net.minecraft.util.Identifier;
-import net.minecraft.world.World;
-
 import java.util.List;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.Level;
 
 @SuppressWarnings({"FieldMayBeFinal", "FieldCanBeLocal", "MismatchedQueryAndUpdateOfCollection", "unused"})
 public class ModConfig {
@@ -167,8 +166,8 @@ public class ModConfig {
         };
     }
 
-    public boolean isValidInDimension(RegistryKey<World> dimension) {
-        return dimensionAllowlist.contains(dimension.getValue().toString());
+    public boolean isValidInDimension(ResourceKey<Level> dimension) {
+        return dimensionAllowlist.contains(dimension.identifier().toString());
     }
 
     public boolean isSeasonTiedWithSystemTime() {

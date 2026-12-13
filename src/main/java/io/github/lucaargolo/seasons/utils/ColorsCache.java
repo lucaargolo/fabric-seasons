@@ -1,9 +1,8 @@
 package io.github.lucaargolo.seasons.utils;
 
-import net.minecraft.world.biome.Biome;
-
 import java.util.HashMap;
 import java.util.Optional;
+import net.minecraft.world.level.biome.Biome;
 
 @SuppressWarnings("OptionalUsedAsFieldOrParameterType")
 public class ColorsCache {
