@@ -19,6 +19,18 @@ import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.LongArrayTag;
+import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.storage.LevelResource;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
@@ -148,7 +160,62 @@ public class SeasonsClientTest implements FabricClientGameTest {
             context.waitTicks(5);
             Season afterSkip = context.computeOnClient(mc -> FabricSeasons.getCurrentSeason(mc.level));
             check(afterSkip == Season.SPRING, "/season skip moves from winter to spring");
+
+            checkLegacyMeltables(context, sp);
         }
+    }
+
+    /**
+     * Writes meltable files the way 1.21 saved them (old name, old dimension folder) and checks that
+     * the mod imports them and saves them under the new name.
+     */
+    private static void checkLegacyMeltables(ClientGameTestContext context, TestSingleplayerContext sp) {
+        BlockPos placed = new BlockPos(5, 70, -3);
+        BlockPos replaced = new BlockPos(-7, 64, 12);
+        Map<String, Boolean> result = sp.getServer().computeOnServer(server -> {
+            Path root = server.getWorldPath(LevelResource.ROOT).normalize();
+            try {
+                CompoundTag placedData = new CompoundTag();
+                placedData.put(Long.toString(ChunkPos.containing(placed).pack()), new LongArrayTag(new long[]{placed.asLong()}));
+                writeLegacy(root.resolve("DIM1").resolve("data").resolve("seasons_placed_meltables.dat"), placedData);
+
+                CompoundTag inner = new CompoundTag();
+                inner.put(Long.toString(replaced.asLong()), BlockState.CODEC.encodeStart(NbtOps.INSTANCE, Blocks.FERN.defaultBlockState()).getOrThrow());
+                CompoundTag replacedData = new CompoundTag();
+                replacedData.put(Long.toString(ChunkPos.containing(replaced).pack()), inner);
+                writeLegacy(root.resolve("DIM-1").resolve("data").resolve("seasons_replaced_meltables.dat"), replacedData);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+            ServerLevel end = server.getLevel(Level.END);
+            ServerLevel nether = server.getLevel(Level.NETHER);
+            Map<String, Boolean> map = new java.util.HashMap<>();
+            map.put("placed", FabricSeasons.getPlacedMeltablesState(end).isManuallyPlaced(placed));
+            map.put("replaced", FabricSeasons.getReplacedMeltablesState(nether).getReplaced(replaced) == Blocks.FERN.defaultBlockState());
+            return map;
+        });
+        check(result.get("placed"), "a 1.21 placed-meltables file in DIM1/data is imported");
+        check(result.get("replaced"), "a 1.21 replaced-meltables file in DIM-1/data is imported");
+
+        // The test command source lacks the owner permission that /save-all needs, so save directly.
+        sp.getServer().runOnServer(server -> server.saveEverything(true, true, true));
+        Path dimensions = sp.getServer().computeOnServer(server -> server.getWorldPath(LevelResource.ROOT).normalize().resolve("dimensions").resolve("minecraft"));
+        // Saved data is written off the server thread, so give it a few seconds.
+        boolean saved = false;
+        for (int i = 0; i < 40 && !saved; i++) {
+            context.waitTicks(5);
+            saved = Files.isRegularFile(dimensions.resolve("the_end/data/seasons/placed_meltables.dat"))
+                && Files.isRegularFile(dimensions.resolve("the_nether/data/seasons/replaced_meltables.dat"));
+        }
+        check(saved, "imported meltables are saved under the new names");
+    }
+
+    private static void writeLegacy(Path file, CompoundTag data) throws IOException {
+        Files.createDirectories(file.getParent());
+        CompoundTag tag = new CompoundTag();
+        tag.put("data", data);
+        tag.putInt("DataVersion", 3955);
+        NbtIo.writeCompressed(tag, file);
     }
 
     private static List<String> translationKeys(List<Component> lines) {

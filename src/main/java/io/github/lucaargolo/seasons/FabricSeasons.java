@@ -42,6 +42,15 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.Biomes;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.dimension.DimensionType;
+import net.minecraft.world.level.saveddata.SavedData;
+import net.minecraft.world.level.saveddata.SavedDataType;
+import net.minecraft.world.level.storage.LevelResource;
+import net.minecraft.world.level.storage.SavedDataStorage;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.NbtAccounter;
+import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.NbtOps;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -145,11 +154,61 @@ public class FabricSeasons implements ModInitializer {
     }
 
     public static PlacedMeltablesState getPlacedMeltablesState(ServerLevel world) {
-        return world.getDataStorage().computeIfAbsent(PlacedMeltablesState.TYPE);
+        return getSavedState(world, PlacedMeltablesState.TYPE, "seasons_placed_meltables");
     }
 
     public static ReplacedMeltablesState getReplacedMeltablesState(ServerLevel world) {
-        return world.getDataStorage().computeIfAbsent(ReplacedMeltablesState.TYPE);
+        return getSavedState(world, ReplacedMeltablesState.TYPE, "seasons_replaced_meltables");
+    }
+
+    private static <T extends SavedData> T getSavedState(ServerLevel world, SavedDataType<T> type, String legacyName) {
+        SavedDataStorage storage = world.getDataStorage();
+        T state = storage.get(type);
+        if (state == null) {
+            state = readLegacyState(world, type, legacyName);
+            if (state == null) {
+                state = type.constructor().get();
+            }
+            storage.set(type, state);
+        }
+        return state;
+    }
+
+    /**
+     * Older versions named these files "seasons_*.dat" and kept them in the old dimension data folders.
+     * The world upgrade in 26.x only moves vanilla files, so read the old file once and save it under the
+     * new name. The old file is left in place.
+     */
+    private static <T extends SavedData> T readLegacyState(ServerLevel world, SavedDataType<T> type, String legacyName) {
+        Path root = world.getServer().getWorldPath(LevelResource.ROOT).normalize();
+        ResourceKey<Level> dimension = world.dimension();
+        Path dataFolder;
+        if (dimension == Level.OVERWORLD) {
+            dataFolder = root.resolve("data");
+        } else if (dimension == Level.NETHER) {
+            dataFolder = root.resolve("DIM-1").resolve("data");
+        } else if (dimension == Level.END) {
+            dataFolder = root.resolve("DIM1").resolve("data");
+        } else {
+            dataFolder = DimensionType.getStorageFolder(dimension, root).resolve("data");
+        }
+        Path file = dataFolder.resolve(legacyName + ".dat");
+        if (!Files.isRegularFile(file)) {
+            return null;
+        }
+        try {
+            CompoundTag tag = NbtIo.readCompressed(file, NbtAccounter.unlimitedHeap());
+            T state = type.codec().parse(world.registryAccess().createSerializationContext(NbtOps.INSTANCE), tag.get("data"))
+                    .resultOrPartial(error -> LOGGER.error("[" + MOD_NAME + "] Problem reading " + file + ": " + error))
+                    .orElse(null);
+            if (state != null) {
+                LOGGER.info("[" + MOD_NAME + "] Imported " + file + " from an older world. The old file was kept.");
+            }
+            return state;
+        } catch (Exception exception) {
+            LOGGER.error("[" + MOD_NAME + "] Could not read " + file, exception);
+            return null;
+        }
     }
 
     /**
