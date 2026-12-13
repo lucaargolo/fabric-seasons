@@ -53,6 +53,11 @@ public class SeasonsClientTest implements FabricClientGameTest {
 
     @Override
     public void runTest(ClientGameTestContext context) {
+        String external = System.getenv("SEASONS_TEST_SERVER");
+        if (external != null && !external.isBlank()) {
+            checkExternalServer(context, external);
+            return;
+        }
         try (TestSingleplayerContext sp = context.worldBuilder().adjustSettings(s -> s.setAllowCommands(true)).create()) {
             sp.getConnection().waitForChunksRender();
             sp.getServer().runCommand("gamemode creative @a");
@@ -224,6 +229,48 @@ public class SeasonsClientTest implements FabricClientGameTest {
             .filter(TranslatableContents.class::isInstance)
             .map(c -> ((TranslatableContents) c).getKey())
             .toList();
+    }
+
+    /**
+     * Joins a separately started dedicated server (./gradlew runServer) whose JVM has no client classes,
+     * so server code that touches client classes would fail here. The server must list Player0 in ops.json.
+     */
+    private static void checkExternalServer(ClientGameTestContext context, String address) {
+        System.out.println("[seasons-test] joining external server " + address);
+        context.runOnClient(mc -> net.minecraft.client.gui.screens.ConnectScreen.startConnecting(new net.minecraft.client.gui.screens.TitleScreen(), mc,
+            net.minecraft.client.multiplayer.resolver.ServerAddress.parseString(address),
+            new net.minecraft.client.multiplayer.ServerData("Seasons test server", address, net.minecraft.client.multiplayer.ServerData.Type.OTHER), false, null));
+        context.waitFor(mc -> mc.level != null && mc.player != null, 1200);
+        context.waitFor(mc -> serverConfigActive(), 600);
+        check(true, "the external server answered the config request");
+        context.waitFor(mc -> !io.github.lucaargolo.seasons.resources.CropConfigs.getCropConfigMap().isEmpty(), 600);
+        int crops = context.computeOnClient(mc -> io.github.lucaargolo.seasons.resources.CropConfigs.getCropConfigMap().size());
+        System.out.println("[seasons-test] crop configs from the external server: " + crops);
+        check(crops >= 18, "the external server sent its crop configs");
+        for (Season season : new Season[] { Season.WINTER, Season.SUMMER }) {
+            String name = season.name().toLowerCase(Locale.ROOT);
+            context.runOnClient(mc -> mc.player.connection.sendCommand("season set " + name));
+            context.waitFor(mc -> FabricSeasons.getCurrentSeason(mc.level) == season, 200);
+            check(true, "the client sees " + name + " after /season set " + name + " on the external server");
+        }
+        context.waitTicks(40);
+        // The pause menu's Disconnect button path: it closes the connection, then unloads the level.
+        context.runOnClient(mc -> mc.disconnectFromWorld(net.minecraft.network.chat.Component.literal("Leaving the test server")));
+        context.waitFor(mc -> mc.level == null, 600);
+        context.setScreen(net.minecraft.client.gui.screens.TitleScreen::new);
+        context.waitFor(mc -> !serverConfigActive(), 200);
+        check(true, "leaving the server restores the client config");
+        check(context.computeOnClient(mc -> io.github.lucaargolo.seasons.resources.CropConfigs.getCropConfigMap().isEmpty()), "leaving the server clears its crop configs");
+    }
+
+    private static boolean serverConfigActive() {
+        try {
+            java.lang.reflect.Field field = io.github.lucaargolo.seasons.FabricSeasonsClient.class.getDeclaredField("isServerConfig");
+            field.setAccessible(true);
+            return field.getBoolean(null);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private static void check(boolean ok, String what) {

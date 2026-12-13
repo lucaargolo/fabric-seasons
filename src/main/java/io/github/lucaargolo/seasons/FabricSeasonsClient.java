@@ -101,14 +101,15 @@ public class FabricSeasonsClient implements ClientModInitializer {
             }
         });
         
-        ClientPlayConnectionEvents.DISCONNECT.register(((handler, client) -> {
+        // Fabric can fire this on the network thread, while the render thread reads the config and crops.
+        ClientPlayConnectionEvents.DISCONNECT.register(((handler, client) -> client.execute(() -> {
             CropConfigs.clear();
             if (isServerConfig && clientConfig != null) {
                 FabricSeasons.LOGGER.info("[" + MOD_NAME + "] Left dedicated server, restoring config.");
                 FabricSeasons.CONFIG = clientConfig;
                 isServerConfig = false;
             }
-        }));
+        })));
         
         if (FabricLoader.getInstance().isDevelopmentEnvironment() || CONFIG.isDebugCommandEnabled()) {
             ClientCommandRegistrationCallback.EVENT.register((SeasonDebugCommand::register));
