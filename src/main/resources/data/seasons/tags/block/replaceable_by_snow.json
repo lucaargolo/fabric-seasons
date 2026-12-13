@@ -1,14 +1,26 @@
 {
   "values": [
-    "#c:flowers",
+    { "id": "#c:flowers/small", "required": false },
+    { "id": "#c:flowers/tall", "required": false },
+    "#minecraft:small_flowers",
     "#minecraft:saplings",
-    "#minecraft:flowers",
-    "#minecraft:tall_flowers",
+    "minecraft:sunflower",
+    "minecraft:lilac",
+    "minecraft:peony",
+    "minecraft:rose_bush",
+    "minecraft:pitcher_plant",
+    "minecraft:pink_petals",
+    "minecraft:wildflowers",
     "minecraft:short_grass",
     "minecraft:fern",
     "minecraft:dead_bush",
     "minecraft:glow_lichen",
     "minecraft:tall_grass",
-    "minecraft:large_fern"
+    "minecraft:large_fern",
+    "minecraft:bush",
+    "minecraft:firefly_bush",
+    "minecraft:short_dry_grass",
+    "minecraft:tall_dry_grass",
+    "minecraft:leaf_litter"
   ]
 }

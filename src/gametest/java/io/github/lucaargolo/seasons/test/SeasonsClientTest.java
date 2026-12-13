@@ -32,6 +32,12 @@ public class SeasonsClientTest implements FabricClientGameTest {
 
     private static final BlockPos GRASS = new BlockPos(0, 100, 4);
     private static final BlockPos AZALEA = new BlockPos(1, 101, 4);
+    private static final BlockPos DAPPLED = new BlockPos(40, 100, 4);
+    private static final BlockPos CHERRY = new BlockPos(-40, 100, 4);
+    // Palettes (spring, summer, fall, winter); fall in the dappled forest is its vanilla color.
+    private static final int[] DAPPLED_GRASS = {0xB6AD45, 0xCD902F, 0xDF6827, 0x997451};
+    private static final int[] DAPPLED_FOLIAGE = {0xC4B84F, 0xDDA83B, 0xE68E30, 0xA47B50};
+    private static final int[] CHERRY_GRASS = {0xB6DB61, 0x96C653, 0xC6AD56, 0x969578};
 
     @Override
     public void runTest(ClientGameTestContext context) {
@@ -50,6 +56,8 @@ public class SeasonsClientTest implements FabricClientGameTest {
             sp.getServer().runCommand("setblock 1 100 4 moss_block");
             sp.getServer().runCommand("setblock 1 101 4 azalea");
             sp.getServer().runCommand("setblock 2 100 4 fern");
+            sp.getServer().runCommand("fillbiome 32 64 -8 48 128 16 minecraft:dappled_forest");
+            sp.getServer().runCommand("fillbiome -48 64 -8 -32 128 16 minecraft:cherry_grove");
             sp.getServer().runCommand("tp @p 0.5 101 -1.5 0 15");
             context.waitTicks(20);
 
@@ -83,6 +91,14 @@ public class SeasonsClientTest implements FabricClientGameTest {
                     Biome biome = level.getBiome(GRASS).value();
                     return biome.getBaseTemperature();
                 }));
+                int ordinal = season.ordinal();
+                int dappledGrass = context.computeOnClient(mc -> BiomeColors.getAverageGrassColor(mc.level, DAPPLED)) & 0xFFFFFF;
+                int dappledFoliage = context.computeOnClient(mc -> BiomeColors.getAverageFoliageColor(mc.level, DAPPLED)) & 0xFFFFFF;
+                int cherryGrass = context.computeOnClient(mc -> BiomeColors.getAverageGrassColor(mc.level, CHERRY)) & 0xFFFFFF;
+                System.out.printf("[seasons-test] %s dappled grass=%06X foliage=%06X cherry grass=%06X%n", name, dappledGrass, dappledFoliage, cherryGrass);
+                check(dappledGrass == DAPPLED_GRASS[ordinal], "dappled forest grass uses its " + name + " color");
+                check(dappledFoliage == DAPPLED_FOLIAGE[ordinal], "dappled forest foliage uses its " + name + " color");
+                check(cherryGrass == CHERRY_GRASS[ordinal], "cherry grove grass uses its " + name + " color");
                 System.out.printf("[seasons-test] %s grass=%06X foliage=%06X birch=%06X azalea=%s forest temperature=%.2f%n", name,
                     grass.get(season) & 0xFFFFFF, foliage.get(season) & 0xFFFFFF, birch.get(season) & 0xFFFFFF, azaleaSprite.get(season), temperature.get(season));
                 context.runOnClient(mc -> mc.gui.hud.getChat().clearMessages(false));
@@ -103,6 +119,29 @@ public class SeasonsClientTest implements FabricClientGameTest {
             List<String> keys = context.computeOnClient(mc -> translationKeys(new ItemStack(Items.WHEAT_SEEDS).getTooltipLines(Item.TooltipContext.of(mc.level), mc.player, TooltipFlag.NORMAL)));
             System.out.println("[seasons-test] wheat seed tooltip keys in winter: " + keys);
             check(keys.stream().anyMatch(k -> k.startsWith("tooltip.seasons.")), "wheat seeds show their seasonal growth speed");
+
+            // Snow may replace ground plants, but not leaves or cactus flowers that share vanilla's flower tag.
+            Map<String, Boolean> snow = sp.getServer().computeOnServer(server -> {
+                Map<String, Boolean> m = new java.util.TreeMap<>();
+                for (var block : List.of(Blocks.LEAF_LITTER, Blocks.FIREFLY_BUSH, Blocks.BUSH, Blocks.SHORT_DRY_GRASS, Blocks.WILDFLOWERS, Blocks.POPPY, Blocks.SUNFLOWER, Blocks.OPEN_EYEBLOSSOM, Blocks.POPLAR_SAPLING,
+                        Blocks.CHERRY_LEAVES, Blocks.FLOWERING_AZALEA_LEAVES, Blocks.CACTUS_FLOWER, Blocks.PALE_MOSS_CARPET, Blocks.PALE_HANGING_MOSS)) {
+                    m.put(net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(block).getPath(), block.defaultBlockState().is(io.github.lucaargolo.seasons.utils.Meltable.REPLACEABLE_BY_SNOW));
+                }
+                return m;
+            });
+            System.out.println("[seasons-test] replaceable by snow: " + snow);
+            for (String plant : List.of("leaf_litter", "firefly_bush", "bush", "short_dry_grass", "wildflowers", "poppy", "sunflower", "open_eyeblossom", "poplar_sapling")) {
+                check(snow.get(plant), plant + " can be covered by snow");
+            }
+            for (String plant : List.of("cherry_leaves", "flowering_azalea_leaves", "cactus_flower", "pale_moss_carpet", "pale_hanging_moss")) {
+                check(!snow.get(plant), plant + " is never replaced by snow");
+            }
+
+            float poplarWinter = sp.getServer().computeOnServer(server -> io.github.lucaargolo.seasons.resources.CropConfigs.getSeasonCropMultiplier(net.minecraft.resources.Identifier.withDefaultNamespace("poplar_sapling"), Season.WINTER));
+            float cherrySummer = sp.getServer().computeOnServer(server -> io.github.lucaargolo.seasons.resources.CropConfigs.getSeasonCropMultiplier(net.minecraft.resources.Identifier.withDefaultNamespace("cherry_sapling"), Season.SUMMER));
+            float paleOakFall = sp.getServer().computeOnServer(server -> io.github.lucaargolo.seasons.resources.CropConfigs.getSeasonCropMultiplier(net.minecraft.resources.Identifier.withDefaultNamespace("pale_oak_sapling"), Season.FALL));
+            System.out.printf("[seasons-test] poplar winter=%.2f cherry summer=%.2f pale oak fall=%.2f%n", poplarWinter, cherrySummer, paleOakFall);
+            check(Math.abs(poplarWinter - 0.1F) < 1e-4 && Math.abs(cherrySummer - 0.9F) < 1e-4 && Math.abs(paleOakFall - 0.4F) < 1e-4, "the new saplings use their crop files");
 
             sp.getServer().runCommand("season query");
             sp.getServer().runCommand("season skip");
