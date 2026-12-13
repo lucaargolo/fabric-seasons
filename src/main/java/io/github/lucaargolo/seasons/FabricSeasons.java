@@ -14,7 +14,9 @@ import io.github.lucaargolo.seasons.utils.PlacedMeltablesState;
 import io.github.lucaargolo.seasons.utils.ReplacedMeltablesState;
 import io.github.lucaargolo.seasons.utils.Season;
 import io.github.lucaargolo.seasons.utils.SeasonalFertilizable;
-import it.unimi.dsi.fastutil.longs.LongArraySet;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongSet;
+import it.unimi.dsi.fastutil.longs.LongSets;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
 import net.fabricmc.api.ModInitializer;
@@ -64,7 +66,8 @@ import java.util.HashMap;
 
 public class FabricSeasons implements ModInitializer {
 
-    private static final LongArraySet temporaryMeltableCache = new LongArraySet();
+    // Written by worldgen worker threads and cleared on the server thread, so it must be synchronized.
+    private static final LongSet temporaryMeltableCache = LongSets.synchronize(new LongOpenHashSet());
     public static final String MOD_ID = "seasons";
     public static final String MOD_NAME = "Fabric Seasons";
 
