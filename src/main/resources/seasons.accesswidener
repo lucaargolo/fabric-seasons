@@ -1,14 +1,11 @@
-accessWidener v1 named
-accessible method net/minecraft/client/color/block/BlockColors registerColorProperty (Lnet/minecraft/state/property/Property;[Lnet/minecraft/block/Block;)V
-accessible field net/minecraft/world/biome/Biome weather Lnet/minecraft/world/biome/Biome$Weather;
-accessible class net/minecraft/world/biome/Biome$Weather
-accessible method net/minecraft/world/biome/Biome$Weather <init> (ZFLnet/minecraft/world/biome/Biome$TemperatureModifier;F)V
-accessible field net/minecraft/world/biome/Biome$Weather hasPrecipitation Z
-mutable field net/minecraft/world/biome/Biome$Weather hasPrecipitation Z
-accessible field net/minecraft/world/biome/Biome$Weather temperature F
-mutable field net/minecraft/world/biome/Biome$Weather temperature F
-accessible field net/minecraft/client/option/KeyBinding boundKey Lnet/minecraft/client/util/InputUtil$Key;
-accessible method net/minecraft/world/biome/Biome getTemperature (Lnet/minecraft/util/math/BlockPos;)F
-accessible method net/minecraft/client/render/model/json/JsonUnbakedModel$Deserializer resolveReference (Lnet/minecraft/util/Identifier;Ljava/lang/String;)Lcom/mojang/datafixers/util/Either;
-mutable field net/minecraft/client/render/model/json/JsonUnbakedModel textureMap Ljava/util/Map;
-accessible method net/minecraft/block/AbstractBlock randomTick (Lnet/minecraft/block/BlockState;Lnet/minecraft/server/world/ServerWorld;Lnet/minecraft/util/math/BlockPos;Lnet/minecraft/util/math/random/Random;)V
+accessWidener v2 official
+accessible field net/minecraft/world/level/biome/Biome climateSettings Lnet/minecraft/world/level/biome/Biome$ClimateSettings;
+accessible class net/minecraft/world/level/biome/Biome$ClimateSettings
+accessible method net/minecraft/world/level/biome/Biome$ClimateSettings <init> (ZFLnet/minecraft/world/level/biome/Biome$TemperatureModifier;F)V
+accessible field net/minecraft/world/level/biome/Biome$ClimateSettings hasPrecipitation Z
+mutable field net/minecraft/world/level/biome/Biome$ClimateSettings hasPrecipitation Z
+accessible field net/minecraft/world/level/biome/Biome$ClimateSettings temperature F
+mutable field net/minecraft/world/level/biome/Biome$ClimateSettings temperature F
+accessible field net/minecraft/client/KeyMapping key Lcom/mojang/blaze3d/platform/InputConstants$Key;
+accessible method net/minecraft/world/level/biome/Biome getTemperature (Lnet/minecraft/core/BlockPos;I)F
+accessible method net/minecraft/world/level/block/state/BlockBehaviour randomTick (Lnet/minecraft/world/level/block/state/BlockState;Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/core/BlockPos;Lnet/minecraft/util/RandomSource;)V

@@ -1,49 +1,49 @@
 package io.github.lucaargolo.seasons.utils;
 
 import io.github.lucaargolo.seasons.FabricSeasons;
-import net.minecraft.block.Block;
-import net.minecraft.block.BlockState;
-import net.minecraft.block.Blocks;
-import net.minecraft.block.TallPlantBlock;
-import net.minecraft.block.enums.DoubleBlockHalf;
-import net.minecraft.registry.RegistryKeys;
-import net.minecraft.registry.tag.TagKey;
-import net.minecraft.server.world.ServerWorld;
-import net.minecraft.util.math.BlockPos;
-import net.minecraft.world.LightType;
-import net.minecraft.world.biome.Biome;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.tags.TagKey;
+import net.minecraft.world.level.LightLayer;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.DoublePlantBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 
 public interface Meltable {
 
-    TagKey<Block> REPLACEABLE_BY_SNOW = TagKey.of(RegistryKeys.BLOCK, FabricSeasons.identifier("replaceable_by_snow"));
+    TagKey<Block> REPLACEABLE_BY_SNOW = TagKey.create(Registries.BLOCK, FabricSeasons.identifier("replaceable_by_snow"));
 
-    default void onMeltableReplaced(ServerWorld world, BlockPos pos) {
+    default void onMeltableReplaced(ServerLevel world, BlockPos pos) {
         FabricSeasons.getPlacedMeltablesState(world).setManuallyPlaced(pos, false);
         FabricSeasons.getReplacedMeltablesState(world).setReplaced(pos, null);
     }
 
-    default void onMeltableManuallyPlaced(ServerWorld world, BlockPos pos) {
+    default void onMeltableManuallyPlaced(ServerLevel world, BlockPos pos) {
         FabricSeasons.getPlacedMeltablesState(world).setManuallyPlaced(pos, true);
     }
 
-    static void replaceBlockOnSnow(ServerWorld world, BlockPos blockPos, Biome biome) {
+    static void replaceBlockOnSnow(ServerLevel world, BlockPos blockPos, Biome biome) {
         BlockState plantState = world.getBlockState(blockPos);
-        if(plantState.isIn(REPLACEABLE_BY_SNOW)) {
-            if (!biome.doesNotSnow(blockPos) && blockPos.getY() >= world.getBottomY() && blockPos.getY() < world.getTopY() && world.getLightLevel(LightType.BLOCK, blockPos) < 10) {
-                BlockState upperState = world.getBlockState(blockPos.up());
-                if(plantState.getProperties().contains(TallPlantBlock.HALF) && upperState.getProperties().contains(TallPlantBlock.HALF)) {
-                    if(upperState.get(TallPlantBlock.HALF) == DoubleBlockHalf.UPPER) {
+        if(plantState.is(REPLACEABLE_BY_SNOW)) {
+            if (!biome.warmEnoughToRain(blockPos, world.getSeaLevel()) && blockPos.getY() >= world.getMinY() && blockPos.getY() <= world.getMaxY() && world.getBrightness(LightLayer.BLOCK, blockPos) < 10) {
+                BlockState upperState = world.getBlockState(blockPos.above());
+                if(plantState.getProperties().contains(DoublePlantBlock.HALF) && upperState.getProperties().contains(DoublePlantBlock.HALF)) {
+                    if(upperState.getValue(DoublePlantBlock.HALF) == DoubleBlockHalf.UPPER) {
                         FabricSeasons.setMeltable(blockPos);
                         FabricSeasons.getReplacedMeltablesState(world).setReplaced(blockPos, plantState);
-                        world.setBlockState(blockPos, Blocks.SNOW.getDefaultState(), Block.FORCE_STATE);
-                        world.setBlockState(blockPos.up(), Blocks.AIR.getDefaultState());
-                        Blocks.SNOW.getDefaultState().updateNeighbors(world, blockPos, Block.NOTIFY_ALL);
-                        world.updateListeners(blockPos, plantState, Blocks.SNOW.getDefaultState(), Block.NOTIFY_ALL);
+                        world.setBlock(blockPos, Blocks.SNOW.defaultBlockState(), Block.UPDATE_KNOWN_SHAPE);
+                        world.setBlockAndUpdate(blockPos.above(), Blocks.AIR.defaultBlockState());
+                        Blocks.SNOW.defaultBlockState().updateNeighbourShapes(world, blockPos, Block.UPDATE_ALL);
+                        world.sendBlockUpdated(blockPos, plantState, Blocks.SNOW.defaultBlockState(), Block.UPDATE_ALL);
                     }
                 }else if(upperState.isAir()) {
                     FabricSeasons.setMeltable(blockPos);
                     FabricSeasons.getReplacedMeltablesState(world).setReplaced(blockPos, plantState);
-                    world.setBlockState(blockPos, Blocks.SNOW.getDefaultState());
+                    world.setBlockAndUpdate(blockPos, Blocks.SNOW.defaultBlockState());
                 }
             }
         }

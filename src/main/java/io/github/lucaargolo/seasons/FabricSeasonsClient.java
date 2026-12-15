@@ -1,5 +1,7 @@
 package io.github.lucaargolo.seasons;
 
+import io.github.lucaargolo.seasons.client.SeedTooltip;
+import io.github.lucaargolo.seasons.client.model.SeasonalModelPlugin;
 import io.github.lucaargolo.seasons.commands.SeasonDebugCommand;
 import io.github.lucaargolo.seasons.payload.ConfigSyncPacket;
 import io.github.lucaargolo.seasons.payload.UpdateCropsPaycket;
@@ -17,20 +19,18 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
-import net.fabricmc.fabric.api.resource.ResourceManagerHelper;
-import net.fabricmc.fabric.api.resource.ResourcePackActivationType;
+import net.fabricmc.fabric.api.resource.v1.ResourceLoader;
+import net.fabricmc.fabric.api.resource.v1.pack.PackActivationType;
 import net.fabricmc.loader.api.FabricLoader;
-import net.minecraft.block.Block;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.render.model.BakedModel;
-import net.minecraft.item.BlockItem;
-import net.minecraft.registry.Registries;
-import net.minecraft.registry.RegistryKey;
-import net.minecraft.resource.ResourceType;
-import net.minecraft.text.Text;
-import net.minecraft.util.Identifier;
-import net.minecraft.world.World;
-
+import net.minecraft.client.Minecraft;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.packs.PackType;
+import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Block;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -42,19 +42,20 @@ public class FabricSeasonsClient implements ClientModInitializer {
 
     private static boolean isServerConfig = false;
     private static ModConfig clientConfig = null;
-    private static final Map<RegistryKey<World>, Season> lastRenderedSeasonMap = new HashMap<>();
+    private static final Map<ResourceKey<Level>, Season> lastRenderedSeasonMap = new HashMap<>();
 
-    public static final Map<BakedModel, Map<Season, BakedModel>> originalToSeasonModelMap = new HashMap<>();
 
     @Override
     public void onInitializeClient() {
         clientConfig = FabricSeasons.CONFIG;
-        ResourceManagerHelper.get(ResourceType.CLIENT_RESOURCES).registerReloadListener(new GrassSeasonColors());
-        ResourceManagerHelper.get(ResourceType.CLIENT_RESOURCES).registerReloadListener(new FoliageSeasonColors());
+        ResourceLoader.get(PackType.CLIENT_RESOURCES).registerReloadListener(FabricSeasons.identifier("grass_season_colors"), new GrassSeasonColors());
+        ResourceLoader.get(PackType.CLIENT_RESOURCES).registerReloadListener(FabricSeasons.identifier("foliage_season_colors"), new FoliageSeasonColors());
+        SeasonalModelPlugin.register();
+        SeedTooltip.register();
         
         ClientLifecycleEvents.CLIENT_STARTED.register(client -> {
             FabricSeasons.SEEDS_MAP.clear();
-            Registries.ITEM.forEach(item -> {
+            BuiltInRegistries.ITEM.forEach(item -> {
                 if (item instanceof BlockItem) {
                     Block block = ((BlockItem) item).getBlock();
                     if (block instanceof SeasonalFertilizable) {
@@ -64,10 +65,10 @@ public class FabricSeasonsClient implements ClientModInitializer {
             });
         });
         
-        ClientTickEvents.END_WORLD_TICK.register((clientWorld) -> {
-            if (FabricSeasons.getCurrentSeason(clientWorld) != lastRenderedSeasonMap.get(clientWorld.getRegistryKey())) {
-                lastRenderedSeasonMap.put(clientWorld.getRegistryKey(), FabricSeasons.getCurrentSeason(clientWorld));
-                MinecraftClient.getInstance().worldRenderer.reload();
+        ClientTickEvents.END_LEVEL_TICK.register((clientWorld) -> {
+            if (FabricSeasons.getCurrentSeason(clientWorld) != lastRenderedSeasonMap.get(clientWorld.dimension())) {
+                lastRenderedSeasonMap.put(clientWorld.dimension(), FabricSeasons.getCurrentSeason(clientWorld));
+                Minecraft.getInstance().levelExtractor.allChanged();
             }
         });
         
@@ -94,27 +95,28 @@ public class FabricSeasonsClient implements ClientModInitializer {
             if (CONFIG.shouldNotifyCompat()) {
                 CompatWarnState.join(client);
             }
-            if (!client.isIntegratedServerRunning()) {
+            if (!client.hasSingleplayerServer()) {
                 FabricSeasons.LOGGER.info("[" + MOD_NAME + "] Joined dedicated server, asking for config.");
                 ClientPlayNetworking.send(new ConfigSyncPacket("request"));
             }
         });
         
-        ClientPlayConnectionEvents.DISCONNECT.register(((handler, client) -> {
+        // Fabric can fire this on the network thread, while the render thread reads the config and crops.
+        ClientPlayConnectionEvents.DISCONNECT.register(((handler, client) -> client.execute(() -> {
             CropConfigs.clear();
             if (isServerConfig && clientConfig != null) {
                 FabricSeasons.LOGGER.info("[" + MOD_NAME + "] Left dedicated server, restoring config.");
                 FabricSeasons.CONFIG = clientConfig;
                 isServerConfig = false;
             }
-        }));
+        })));
         
         if (FabricLoader.getInstance().isDevelopmentEnvironment() || CONFIG.isDebugCommandEnabled()) {
             ClientCommandRegistrationCallback.EVENT.register((SeasonDebugCommand::register));
         }
         
         FabricLoader.getInstance().getModContainer(MOD_ID).ifPresent((container) -> {
-            ResourceManagerHelper.registerBuiltinResourcePack(FabricSeasons.identifier("seasonal_lush_caves"), container, Text.literal("Seasonal Lush Caves"), ResourcePackActivationType.DEFAULT_ENABLED);
+            ResourceLoader.registerBuiltinPack(FabricSeasons.identifier("seasonal_lush_caves"), container, Component.literal("Seasonal Lush Caves"), PackActivationType.DEFAULT_ENABLED);
         });
     }
 }

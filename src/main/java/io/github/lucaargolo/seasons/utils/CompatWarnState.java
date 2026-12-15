@@ -4,21 +4,21 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
 import io.github.lucaargolo.seasons.FabricSeasons;
 import net.fabricmc.loader.api.FabricLoader;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.network.ClientPlayNetworkHandler;
-import net.minecraft.client.network.ClientPlayerEntity;
+import net.minecraft.ChatFormatting;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.*;
-import net.minecraft.registry.Registries;
-import net.minecraft.registry.RegistryKeys;
-import net.minecraft.text.ClickEvent;
-import net.minecraft.text.MutableText;
-import net.minecraft.text.Text;
-import net.minecraft.util.Formatting;
-import org.apache.http.client.methods.CloseableHttpResponse;
-import org.apache.http.client.methods.HttpGet;
-import org.apache.http.impl.client.CloseableHttpClient;
-import org.apache.http.impl.client.HttpClients;
-import org.apache.http.util.EntityUtils;
+import net.minecraft.network.chat.ClickEvent;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.MutableComponent;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
 
 import java.io.File;
 import java.io.IOException;
@@ -31,7 +31,7 @@ public class CompatWarnState {
 
     private static CompatWarnState instance = null;
 
-    private final MinecraftClient client;
+    private final Minecraft client;
 
     private final HashSet<ModInfo> availableCompatPacks;
 
@@ -43,17 +43,17 @@ public class CompatWarnState {
 
 
 
-    private CompatWarnState(MinecraftClient client, HashSet<String> alreadyWarned) {
+    private CompatWarnState(Minecraft client, HashSet<String> alreadyWarned) {
         this.client = client;
         this.availableCompatPacks = new HashSet<>();
         try {
-            try (CloseableHttpClient http = HttpClients.createDefault()) {
-                HttpGet request = new HttpGet("https://gist.githubusercontent.com/lucaargolo/abfd0edbcf7340e6f8bf32698a8d2d57/raw/fabric-seasons-compat.json");
-                try (CloseableHttpResponse response = http.execute(request)) {
-                    JsonElement element = JsonParser.parseString(EntityUtils.toString(response.getEntity()));
-                    for (JsonElement modInfoElement : element.getAsJsonArray()) {
-                        availableCompatPacks.add(FabricSeasons.GSON.fromJson(modInfoElement, ModInfo.class));
-                    }
+            // Apache HttpClient is no longer on the 26.4 classpath, so use the JDK client.
+            try (HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(5)).build()) {
+                HttpRequest request = HttpRequest.newBuilder(URI.create("https://gist.githubusercontent.com/lucaargolo/abfd0edbcf7340e6f8bf32698a8d2d57/raw/fabric-seasons-compat.json")).timeout(Duration.ofSeconds(5)).GET().build();
+                HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+                JsonElement element = JsonParser.parseString(response.body());
+                for (JsonElement modInfoElement : element.getAsJsonArray()) {
+                    availableCompatPacks.add(FabricSeasons.GSON.fromJson(modInfoElement, ModInfo.class));
                 }
             }
         }catch (Exception e) {
@@ -62,13 +62,13 @@ public class CompatWarnState {
         this.alreadyWarned = alreadyWarned;
         this.toWarn = new HashSet<>();
         HashSet<String> availableNamespaces = new HashSet<>();
-        ClientPlayNetworkHandler handler = client.getNetworkHandler();
+        ClientPacketListener handler = client.getConnection();
         if(handler != null) {
-            handler.getRegistryManager().get(RegistryKeys.BIOME).getIndexedEntries().forEach(entry -> {
-                entry.getKey().ifPresent(key -> availableNamespaces.add(key.getValue().getNamespace()));
+            handler.registryAccess().lookupOrThrow(Registries.BIOME).asHolderIdMap().forEach(entry -> {
+                entry.unwrapKey().ifPresent(key -> availableNamespaces.add(key.identifier().getNamespace()));
             });
             FabricSeasons.SEEDS_MAP.forEach((item, block) -> {
-                availableNamespaces.add(Registries.BLOCK.getId(block).getNamespace());
+                availableNamespaces.add(BuiltInRegistries.BLOCK.getKey(block).getNamespace());
             });
         }
         availableNamespaces.stream().filter(namespace -> !alreadyWarned.contains(namespace)).forEach((namespace) -> {
@@ -77,11 +77,11 @@ public class CompatWarnState {
     }
     
     private void saveState() {
-        NbtCompound nbt = new NbtCompound();
-        NbtList list = new NbtList();
-        alreadyWarned.forEach(s -> list.add(NbtString.of(s)));
+        CompoundTag nbt = new CompoundTag();
+        ListTag list = new ListTag();
+        alreadyWarned.forEach(s -> list.add(StringTag.valueOf(s)));
         nbt.put("list", list);
-        File compatWarnFile = new File(MinecraftClient.getInstance().runDirectory, File.separator+"data"+File.separator+"seasons_compat_warn.nbt");
+        File compatWarnFile = new File(Minecraft.getInstance().gameDirectory, File.separator+"data"+File.separator+"seasons_compat_warn.nbt");
         try {
             Boolean ignored = compatWarnFile.getParentFile().mkdirs();
             Boolean ignored2 = compatWarnFile.createNewFile();
@@ -91,56 +91,56 @@ public class CompatWarnState {
         }
     }
 
-    public static CompatWarnState loadState(MinecraftClient client) {
-        File compatWarnFile = new File(MinecraftClient.getInstance().runDirectory, File.separator+"data"+File.separator+"seasons_compat_warn.nbt");
+    public static CompatWarnState loadState(Minecraft client) {
+        File compatWarnFile = new File(Minecraft.getInstance().gameDirectory, File.separator+"data"+File.separator+"seasons_compat_warn.nbt");
         HashSet<String> alreadyWarned = new HashSet<>();
-        NbtCompound nbt;
+        CompoundTag nbt;
         try {
-            nbt = NbtIo.readCompressed(compatWarnFile.toPath(), NbtSizeTracker.of(0x6400000L));
+            nbt = NbtIo.readCompressed(compatWarnFile.toPath(), NbtAccounter.create(0x6400000L));
         } catch (Exception e) {
-            nbt = new NbtCompound();
+            nbt = new CompoundTag();
         }
-        NbtElement element = nbt.get("list");
-        if(element instanceof NbtList list) {
+        Tag element = nbt.get("list");
+        if(element instanceof ListTag list) {
             list.forEach(listElement -> {
-                if(listElement instanceof NbtString listString) {
-                    alreadyWarned.add(listString.asString());
+                if(listElement instanceof StringTag listString) {
+                    alreadyWarned.add(listString.value());
                 }
             });
         }
         return new CompatWarnState(client, alreadyWarned);
     }
 
-    public static CompatWarnState getInstance(MinecraftClient client) {
+    public static CompatWarnState getInstance(Minecraft client) {
         if(instance == null) {
             instance = loadState(client);
         }
         return instance;
     }
 
-    public static void join(MinecraftClient client) {
+    public static void join(Minecraft client) {
         getInstance(client).join();
     }
 
     public void join() {
         toWarn.forEach(info -> {
             if(!alreadyWarned.contains(info.id) && !FabricLoader.getInstance().isModLoaded(info.id)) {
-                ClientPlayerEntity player = client.player;
+                LocalPlayer player = client.player;
                 if(player != null) {
-                    MutableText first, second;
+                    MutableComponent first, second;
                     if(!info.mods.contains("minecraft")) {
-                        first = Text.literal("\n").append(Text.translatable("chat.seasons.mod_installed", Text.literal(info.name).formatted(Formatting.GREEN)).formatted(Formatting.YELLOW));
-                        second = Text.literal(("\n§e"+Text.translatable("chat.seasons.compatibility").getString()).replace("Fabric Seasons", "§aFabric Seasons§e")+"\n");
+                        first = Component.literal("\n").append(Component.translatable("chat.seasons.mod_installed", Component.literal(info.name).withStyle(ChatFormatting.GREEN)).withStyle(ChatFormatting.YELLOW));
+                        second = Component.literal(("\n§e"+Component.translatable("chat.seasons.compatibility").getString()).replace("Fabric Seasons", "§aFabric Seasons§e")+"\n");
                     }else{
-                        first = Text.literal("\n").append(Text.translatable("chat.seasons.mod_not_installed", Text.literal(info.name).formatted(Formatting.RED)).formatted(Formatting.YELLOW));
-                        second = Text.literal(("\n§e"+Text.translatable("chat.seasons.extras").getString())+"\n");
+                        first = Component.literal("\n").append(Component.translatable("chat.seasons.mod_not_installed", Component.literal(info.name).withStyle(ChatFormatting.RED)).withStyle(ChatFormatting.YELLOW));
+                        second = Component.literal(("\n§e"+Component.translatable("chat.seasons.extras").getString())+"\n");
                     }
-                    MutableText third = Text.literal("§e"+Text.translatable("chat.seasons.available_at").getString());
-                    MutableText curse = Text.literal("§6§nCurseForge§r ").styled(s -> s.withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_URL, "https://www.curseforge.com/minecraft/mc-mods/"+info.url)));
-                    MutableText modrinth = Text.literal("§2§nModrinth§r ").styled(s -> s.withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_URL, "https://modrinth.com/mod/"+info.url)));
-                    MutableText github = Text.literal("§5§nGitHub§r\n").styled(s -> s.withClickEvent(new ClickEvent(ClickEvent.Action.OPEN_URL, "https://github.com/lucaargolo/"+info.url+"/releases")));
-                    MutableText fourth = Text.literal("§e"+Text.translatable("chat.seasons.show_once").getString()+"\n");
-                    player.sendMessage(first.append(second).append(third).append(curse).append(modrinth).append(github).append(fourth));
+                    MutableComponent third = Component.literal("§e"+Component.translatable("chat.seasons.available_at").getString());
+                    MutableComponent curse = Component.literal("§6§nCurseForge§r ").withStyle(s -> s.withClickEvent(new ClickEvent.OpenUrl(URI.create("https://www.curseforge.com/minecraft/mc-mods/"+info.url))));
+                    MutableComponent modrinth = Component.literal("§2§nModrinth§r ").withStyle(s -> s.withClickEvent(new ClickEvent.OpenUrl(URI.create("https://modrinth.com/mod/"+info.url))));
+                    MutableComponent github = Component.literal("§5§nGitHub§r\n").withStyle(s -> s.withClickEvent(new ClickEvent.OpenUrl(URI.create("https://github.com/lucaargolo/"+info.url+"/releases"))));
+                    MutableComponent fourth = Component.literal("§e"+Component.translatable("chat.seasons.show_once").getString()+"\n");
+                    player.sendSystemMessage(first.append(second).append(third).append(curse).append(modrinth).append(github).append(fourth));
                 }
                 alreadyWarned.add(info.id);
                 dirty = true;

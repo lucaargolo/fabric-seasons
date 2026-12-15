@@ -1,28 +1,26 @@
 package io.github.lucaargolo.seasons.mixin;
 
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import io.github.lucaargolo.seasons.FabricSeasons;
-import net.minecraft.block.BlockState;
-import net.minecraft.block.Blocks;
-import net.minecraft.block.SugarCaneBlock;
-import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.Direction;
-import net.minecraft.world.WorldView;
+import net.minecraft.tags.TagKey;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.SugarCaneBlock;
+import net.minecraft.world.level.block.state.BlockState;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Inject;
-import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
-import org.spongepowered.asm.mixin.injection.callback.LocalCapture;
 
-import java.util.Iterator;
-
+/**
+ * Keeps sugar cane alive when the water next to it freezes in winter.
+ */
 @Mixin(SugarCaneBlock.class)
 public class SugarCaneBlockMixin {
 
-    @Inject(at = @At(value = "INVOKE", target = "Lnet/minecraft/world/WorldView;getFluidState(Lnet/minecraft/util/math/BlockPos;)Lnet/minecraft/fluid/FluidState;"), method = "canPlaceAt", locals = LocalCapture.CAPTURE_FAILSOFT, cancellable = true)
-    public void allowSugarCaneToGrowOnIce(BlockState state, WorldView world, BlockPos pos, CallbackInfoReturnable<Boolean> cir, BlockState blockState, BlockPos blockPos, Iterator var6, Direction direction, BlockState blockState2) {
-        if(!FabricSeasons.CONFIG.shouldIceBreakSugarCane() && blockState2.isOf(Blocks.ICE)) {
-            cir.setReturnValue(true);
-        }
+    // The second BlockState.is(TagKey) check in canSurvive tests the blocks next to the block below the cane.
+    @WrapOperation(method = "canSurvive", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/block/state/BlockState;is(Lnet/minecraft/tags/TagKey;)Z", ordinal = 1))
+    private boolean allowSugarCaneToGrowOnIce(BlockState neighbour, TagKey<Block> tag, Operation<Boolean> original) {
+        return original.call(neighbour, tag) || (!FabricSeasons.CONFIG.shouldIceBreakSugarCane() && neighbour.is(Blocks.ICE));
     }
 
 }

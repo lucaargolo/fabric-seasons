@@ -4,10 +4,7 @@ import com.google.gson.JsonElement;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import io.netty.buffer.ByteBuf;
-import net.minecraft.network.PacketByteBuf;
-import net.minecraft.network.RegistryByteBuf;
-import net.minecraft.network.codec.PacketCodec;
-import net.minecraft.network.codec.PacketCodecs;
+import net.minecraft.network.codec.StreamCodec;
 
 public class CropConfig {
     public static final Codec<CropConfig> CODEC = RecordCodecBuilder.create(instance -> instance.group(
@@ -16,7 +13,7 @@ public class CropConfig {
         Codec.FLOAT.fieldOf("fall").forGetter(CropConfig::fallModifier),
         Codec.FLOAT.fieldOf("winter").forGetter(CropConfig::winterModifier)
     ).apply(instance, CropConfig::new));
-    public static final PacketCodec<ByteBuf, CropConfig> PACKET_CODEC = PacketCodec.of(CropConfig::toBuf, CropConfig::fromBuf);
+    public static final StreamCodec<ByteBuf, CropConfig> PACKET_CODEC = StreamCodec.ofMember(CropConfig::toBuf, CropConfig::fromBuf);
     
     private final float springModifier;
     private final float summerModifier;

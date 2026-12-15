@@ -10,30 +10,29 @@ import com.mojang.brigadier.arguments.StringArgumentType;
 import io.github.lucaargolo.seasons.FabricSeasons;
 import io.github.lucaargolo.seasons.resources.CropConfigs;
 import io.github.lucaargolo.seasons.utils.Season;
-import net.fabricmc.fabric.api.client.command.v2.ClientCommandManager;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommands;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.fabricmc.loader.api.FabricLoader;
-import net.minecraft.block.Block;
-import net.minecraft.block.BlockState;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.client.network.ClientPlayerEntity;
-import net.minecraft.client.resource.language.I18n;
-import net.minecraft.command.CommandRegistryAccess;
-import net.minecraft.command.argument.BlockStateArgument;
-import net.minecraft.command.argument.BlockStateArgumentType;
-import net.minecraft.command.argument.ItemStackArgumentType;
-import net.minecraft.item.Item;
-import net.minecraft.registry.Registries;
-import net.minecraft.registry.RegistryKey;
-import net.minecraft.registry.RegistryKeys;
-import net.minecraft.registry.entry.RegistryEntry;
-import net.minecraft.resource.Resource;
-import net.minecraft.resource.ResourceManager;
-import net.minecraft.text.ClickEvent;
-import net.minecraft.text.Text;
-import net.minecraft.util.Identifier;
-import net.minecraft.world.biome.Biome;
-
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.locale.Language;
+import net.minecraft.commands.CommandBuildContext;
+import net.minecraft.commands.arguments.blocks.BlockInput;
+import net.minecraft.commands.arguments.blocks.BlockStateArgument;
+import net.minecraft.commands.arguments.item.ItemArgument;
+import net.minecraft.core.Holder;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.network.chat.ClickEvent;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.packs.resources.Resource;
+import net.minecraft.server.packs.resources.ResourceManager;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.state.BlockState;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -45,56 +44,56 @@ import java.util.concurrent.atomic.AtomicReference;
 public class SeasonDebugCommand {
 
     @SuppressWarnings("deprecation")
-    public static void register(CommandDispatcher<FabricClientCommandSource> dispatcher, CommandRegistryAccess commandRegistry)  {
-        dispatcher.register(ClientCommandManager.literal("season_debug")
-            .then(ClientCommandManager.literal("create_all_crops").executes(context -> {
+    public static void register(CommandDispatcher<FabricClientCommandSource> dispatcher, CommandBuildContext commandRegistry)  {
+        dispatcher.register(ClientCommands.literal("season_debug")
+            .then(ClientCommands.literal("create_all_crops").executes(context -> {
                 AtomicInteger index = new AtomicInteger();
                 FabricSeasons.SEEDS_MAP.values().forEach(block -> {
-                    Identifier cropId = Registries.BLOCK.getId(block);
+                    Identifier cropId = BuiltInRegistries.BLOCK.getKey(block);
                     index.getAndIncrement();
                     createCrop(cropId);
                 });
-                context.getSource().sendFeedback(Text.literal("Successfully created "+index.get()+" crop entries."));
+                context.getSource().sendFeedback(Component.literal("Successfully created "+index.get()+" crop entries."));
                 return 1;
             }))
-            .then(ClientCommandManager.literal("create_biome_translations").executes(context -> {
+            .then(ClientCommands.literal("create_biome_translations").executes(context -> {
                 AtomicInteger index = new AtomicInteger();
-                ClientPlayerEntity player = context.getSource().getPlayer();
-                player.getWorld().getRegistryManager().get(RegistryKeys.BIOME).getIndexedEntries().forEach(biomeEntry -> {
-                    biomeEntry.getKey().ifPresent(biomeKey -> {
-                        if(createTranslation(biomeKey.getValue())) {
+                LocalPlayer player = context.getSource().getPlayer();
+                player.level().registryAccess().lookupOrThrow(Registries.BIOME).asHolderIdMap().forEach(biomeEntry -> {
+                    biomeEntry.unwrapKey().ifPresent(biomeKey -> {
+                        if(createTranslation(biomeKey.identifier())) {
                             index.getAndIncrement();
                         }
                     });
                 });
-                context.getSource().sendFeedback(Text.literal("Successfully created "+index.get()+" biome translations."));
+                context.getSource().sendFeedback(Component.literal("Successfully created "+index.get()+" biome translations."));
                 return 1;
             }))
-            .then(ClientCommandManager.literal("create_block_variants")
-                .then(ClientCommandManager.argument("block", BlockStateArgumentType.blockState(commandRegistry)).executes(context -> {
-                    BlockState state = context.getArgument("block", BlockStateArgument.class).getBlockState();
-                    Optional<RegistryKey<Block>> optional = state.getRegistryEntry().getKey();
+            .then(ClientCommands.literal("create_block_variants")
+                .then(ClientCommands.argument("block", BlockStateArgument.block()).executes(context -> {
+                    BlockState state = context.getArgument("block", BlockInput.class).getState();
+                    Optional<ResourceKey<Block>> optional = state.typeHolder().unwrapKey();
                     if(optional.isPresent()) {
-                        MinecraftClient client = MinecraftClient.getInstance();
-                        Identifier blockId = optional.get().getValue();
-                        Optional<Resource> optional2 = client.getResourceManager().getResource(Identifier.of(blockId.getNamespace(), "blockstates/"+blockId.getPath()+".json"));
+                        Minecraft client = Minecraft.getInstance();
+                        Identifier blockId = optional.get().identifier();
+                        Optional<Resource> optional2 = client.getResourceManager().getResource(Identifier.fromNamespaceAndPath(blockId.getNamespace(), "blockstates/"+blockId.getPath()+".json"));
                         if(optional2.isPresent()) {
                             Resource blockState = optional2.get();
                             try {
-                                HashSet<Identifier> models = collectModels(new HashSet<>(), JsonParser.parseReader(new InputStreamReader(blockState.getInputStream(), StandardCharsets.UTF_8)));
+                                HashSet<Identifier> models = collectModels(new HashSet<>(), JsonParser.parseReader(new InputStreamReader(blockState.open(), StandardCharsets.UTF_8)));
                                 models.forEach((model) -> {
-                                    Identifier modelId = Identifier.of(model.getNamespace(), "models/"+model.getPath()+".json");
+                                    Identifier modelId = Identifier.fromNamespaceAndPath(model.getNamespace(), "models/"+model.getPath()+".json");
                                     Optional<Resource> optional3 = client.getResourceManager().getResource(modelId);
                                     if(optional3.isPresent()) {
                                         Resource blockModel = optional3.get();
                                         try {
-                                            HashMap<String, Identifier> textures = collectTextures(new HashMap<>(), client.getResourceManager(), JsonParser.parseReader(new InputStreamReader(blockModel.getInputStream(), StandardCharsets.UTF_8)));
+                                            HashMap<String, Identifier> textures = collectTextures(new HashMap<>(), client.getResourceManager(), JsonParser.parseReader(new InputStreamReader(blockModel.open(), StandardCharsets.UTF_8)));
                                             textures.forEach((name, id) -> {
-                                                Optional<Resource> optional4 = client.getResourceManager().getResource(Identifier.of(id.getNamespace(), "textures/"+id.getPath()+".png"));
+                                                Optional<Resource> optional4 = client.getResourceManager().getResource(Identifier.fromNamespaceAndPath(id.getNamespace(), "textures/"+id.getPath()+".png"));
                                                 if(optional4.isPresent()) {
                                                     Resource texture = optional4.get();
                                                     try {
-                                                        copyTexture(id, texture.getInputStream());
+                                                        copyTexture(id, texture.open());
                                                     } catch (Exception e) {
                                                         e.printStackTrace();
                                                     }
@@ -115,25 +114,25 @@ public class SeasonDebugCommand {
                     return 1;
                 })
             ))
-            .then(ClientCommandManager.literal("create_item_variants")
-                .then(ClientCommandManager.argument("item", ItemStackArgumentType.itemStack(commandRegistry)).executes(context -> {
-                    Item item = ItemStackArgumentType.getItemStackArgument(context, "item").getItem();
-                    Optional<RegistryKey<Item>> optional = item.getRegistryEntry().getKey();
+            .then(ClientCommands.literal("create_item_variants")
+                .then(ClientCommands.argument("item", ItemArgument.item()).executes(context -> {
+                    Item item = ItemArgument.getItem(context, "item").item().value();
+                    Optional<ResourceKey<Item>> optional = item.builtInRegistryHolder().unwrapKey();
                     if(optional.isPresent()) {
-                        MinecraftClient client = MinecraftClient.getInstance();
-                        Identifier itemId = optional.get().getValue();
-                        Identifier modelId = Identifier.of(itemId.getNamespace(), "models/item/"+itemId.getPath()+".json");
+                        Minecraft client = Minecraft.getInstance();
+                        Identifier itemId = optional.get().identifier();
+                        Identifier modelId = Identifier.fromNamespaceAndPath(itemId.getNamespace(), "models/item/"+itemId.getPath()+".json");
                         Optional<Resource> optional2 = client.getResourceManager().getResource(modelId);
                         if(optional2.isPresent()) {
                             Resource itemModel = optional2.get();
                             try {
-                                HashMap<String, Identifier> textures = collectTextures(new HashMap<>(), client.getResourceManager(), JsonParser.parseReader(new InputStreamReader(itemModel.getInputStream(), StandardCharsets.UTF_8)));
+                                HashMap<String, Identifier> textures = collectTextures(new HashMap<>(), client.getResourceManager(), JsonParser.parseReader(new InputStreamReader(itemModel.open(), StandardCharsets.UTF_8)));
                                 textures.forEach((name, id) -> {
-                                    Optional<Resource> optional4 = client.getResourceManager().getResource(Identifier.of(id.getNamespace(), "textures/"+id.getPath()+".png"));
+                                    Optional<Resource> optional4 = client.getResourceManager().getResource(Identifier.fromNamespaceAndPath(id.getNamespace(), "textures/"+id.getPath()+".png"));
                                     if(optional4.isPresent()) {
                                         Resource texture = optional4.get();
                                         try {
-                                            copyTexture(id, texture.getInputStream());
+                                            copyTexture(id, texture.open());
                                         } catch (Exception e) {
                                             e.printStackTrace();
                                         }
@@ -148,73 +147,73 @@ public class SeasonDebugCommand {
                     return 1;
                 })
             ))
-            .then(ClientCommandManager.literal("print_biomes").executes(context -> {
-                ClientPlayerEntity player = context.getSource().getPlayer();
-                List<RegistryEntry<Biome>> entries = new ArrayList<>();
-                player.getWorld().getRegistryManager().get(RegistryKeys.BIOME).getIndexedEntries().forEach(entries::add);
-                entries.sort(Comparator.comparing(entry -> entry.getKey().orElse(RegistryKey.of(RegistryKeys.BIOME, Identifier.of("missingno"))).getValue().toString()));
+            .then(ClientCommands.literal("print_biomes").executes(context -> {
+                LocalPlayer player = context.getSource().getPlayer();
+                List<Holder<Biome>> entries = new ArrayList<>();
+                player.level().registryAccess().lookupOrThrow(Registries.BIOME).asHolderIdMap().forEach(entries::add);
+                entries.sort(Comparator.comparing(entry -> entry.unwrapKey().orElse(ResourceKey.create(Registries.BIOME, Identifier.parse("missingno"))).identifier().toString()));
                 AtomicReference<String> str = new AtomicReference<>("\n");
-                entries.forEach((entry) -> str.updateAndGet(s -> s + entry.getKey().orElse(RegistryKey.of(RegistryKeys.BIOME, Identifier.of("missingno"))).getValue().toString() + "\n"));
+                entries.forEach((entry) -> str.updateAndGet(s -> s + entry.unwrapKey().orElse(ResourceKey.create(Registries.BIOME, Identifier.parse("missingno"))).identifier().toString() + "\n"));
                 System.out.println(str.get());
                 return 1;
             }))
-            .then(ClientCommandManager.literal("create_foliage_color")
-                .then(ClientCommandManager.argument("color", IntegerArgumentType.integer()).executes(context -> {
+            .then(ClientCommands.literal("create_foliage_color")
+                .then(ClientCommands.argument("color", IntegerArgumentType.integer()).executes(context -> {
                     int color = IntegerArgumentType.getInteger(context, "color");
-                    ClientPlayerEntity player = context.getSource().getPlayer();;
-                    Season season = FabricSeasons.getCurrentSeason(player.getWorld());
-                    RegistryEntry<Biome> entry = player.getWorld().getBiome(player.getBlockPos());
-                    Identifier id = entry.getKey().orElseThrow().getValue();
+                    LocalPlayer player = context.getSource().getPlayer();;
+                    Season season = FabricSeasons.getCurrentSeason(player.level());
+                    Holder<Biome> entry = player.level().getBiome(player.blockPosition());
+                    Identifier id = entry.unwrapKey().orElseThrow().identifier();
                     context.getSource().sendFeedback(setBiomeColor(id, season, color, "foliage"));
                     return 1;
                 }))
-                .then(ClientCommandManager.argument("hex_color", StringArgumentType.string()).executes(context -> {
+                .then(ClientCommands.argument("hex_color", StringArgumentType.string()).executes(context -> {
                     String hexColor = StringArgumentType.getString(context, "hex_color");
                     int color = Integer.parseInt(hexColor, 16);
-                    ClientPlayerEntity player = context.getSource().getPlayer();
-                    Season season = FabricSeasons.getCurrentSeason(player.getWorld());
-                    RegistryEntry<Biome> entry = player.getWorld().getBiome(player.getBlockPos());
-                    Identifier id = entry.getKey().orElseThrow().getValue();
+                    LocalPlayer player = context.getSource().getPlayer();
+                    Season season = FabricSeasons.getCurrentSeason(player.level());
+                    Holder<Biome> entry = player.level().getBiome(player.blockPosition());
+                    Identifier id = entry.unwrapKey().orElseThrow().identifier();
                     context.getSource().sendFeedback(setBiomeColor(id, season, color, "foliage"));
                     return 1;
                 }))
                 .executes(context -> {
-                    ClientPlayerEntity player = context.getSource().getPlayer();
-                    Season season = FabricSeasons.getCurrentSeason(player.getWorld());
-                    RegistryEntry<Biome> entry = player.getWorld().getBiome(player.getBlockPos());
-                    Identifier id = entry.getKey().orElseThrow().getValue();
+                    LocalPlayer player = context.getSource().getPlayer();
+                    Season season = FabricSeasons.getCurrentSeason(player.level());
+                    Holder<Biome> entry = player.level().getBiome(player.blockPosition());
+                    Identifier id = entry.unwrapKey().orElseThrow().identifier();
                     Biome biome = entry.value();
                     context.getSource().sendFeedback(setBiomeColor(id, season, biome.getFoliageColor(), "foliage"));
                     return 1;
                 })
             )
-            .then(ClientCommandManager.literal("create_grass_color")
-                .then(ClientCommandManager.argument("color", IntegerArgumentType.integer()).executes(context -> {
+            .then(ClientCommands.literal("create_grass_color")
+                .then(ClientCommands.argument("color", IntegerArgumentType.integer()).executes(context -> {
                     int color = IntegerArgumentType.getInteger(context, "color");
-                    ClientPlayerEntity player = context.getSource().getPlayer();
-                    Season season = FabricSeasons.getCurrentSeason(player.getWorld());
-                    RegistryEntry<Biome> entry = player.getWorld().getBiome(player.getBlockPos());
-                    Identifier id = entry.getKey().orElseThrow().getValue();
+                    LocalPlayer player = context.getSource().getPlayer();
+                    Season season = FabricSeasons.getCurrentSeason(player.level());
+                    Holder<Biome> entry = player.level().getBiome(player.blockPosition());
+                    Identifier id = entry.unwrapKey().orElseThrow().identifier();
                     context.getSource().sendFeedback(setBiomeColor(id, season, color, "grass"));
                     return 1;
                 }))
-                .then(ClientCommandManager.argument("hex_color", StringArgumentType.string()).executes(context -> {
+                .then(ClientCommands.argument("hex_color", StringArgumentType.string()).executes(context -> {
                     String hexColor = StringArgumentType.getString(context, "hex_color");
                     int color = Integer.parseInt(hexColor, 16);
-                    ClientPlayerEntity player = context.getSource().getPlayer();
-                    Season season = FabricSeasons.getCurrentSeason(player.getWorld());
-                    RegistryEntry<Biome> entry = player.getWorld().getBiome(player.getBlockPos());
-                    Identifier id = entry.getKey().orElseThrow().getValue();
+                    LocalPlayer player = context.getSource().getPlayer();
+                    Season season = FabricSeasons.getCurrentSeason(player.level());
+                    Holder<Biome> entry = player.level().getBiome(player.blockPosition());
+                    Identifier id = entry.unwrapKey().orElseThrow().identifier();
                     context.getSource().sendFeedback(setBiomeColor(id, season, color, "grass"));
                     return 1;
                 }))
                 .executes(context -> {
-                    ClientPlayerEntity player = context.getSource().getPlayer();
-                    Season season = FabricSeasons.getCurrentSeason(player.getWorld());
-                    RegistryEntry<Biome> entry = player.getWorld().getBiome(player.getBlockPos());
-                    Identifier id = entry.getKey().orElseThrow().getValue();
+                    LocalPlayer player = context.getSource().getPlayer();
+                    Season season = FabricSeasons.getCurrentSeason(player.level());
+                    Holder<Biome> entry = player.level().getBiome(player.blockPosition());
+                    Identifier id = entry.unwrapKey().orElseThrow().identifier();
                     Biome biome = entry.value();
-                    context.getSource().sendFeedback(setBiomeColor(id, season, biome.getGrassColorAt(player.getX(), player.getZ()), "grass"));
+                    context.getSource().sendFeedback(setBiomeColor(id, season, biome.getGrassColor(player.getX(), player.getZ()), "grass"));
                     return 1;
                 })
             )
@@ -225,11 +224,11 @@ public class SeasonDebugCommand {
         JsonObject model = element.getAsJsonObject();
         
         if (model.has("parent")) {
-            Identifier parent = Identifier.of(model.get("parent").getAsString());
-            Optional<Resource> optional = manager.getResource(Identifier.of(parent.getNamespace(), "models/" + parent.getPath() + ".json"));
+            Identifier parent = Identifier.parse(model.get("parent").getAsString());
+            Optional<Resource> optional = manager.getResource(Identifier.fromNamespaceAndPath(parent.getNamespace(), "models/" + parent.getPath() + ".json"));
             if (optional.isPresent()) {
                 Resource parentModel = optional.get();
-                collectTextures(map, manager, JsonParser.parseReader(new InputStreamReader(parentModel.getInputStream(), StandardCharsets.UTF_8)));
+                collectTextures(map, manager, JsonParser.parseReader(new InputStreamReader(parentModel.open(), StandardCharsets.UTF_8)));
             }
         }
         
@@ -250,7 +249,7 @@ public class SeasonDebugCommand {
         if (element.isJsonObject()) {
             element.getAsJsonObject().entrySet().forEach((entry) -> {
                 if (Objects.equals(entry.getKey(), "model") && entry.getValue().isJsonPrimitive() && entry.getValue().getAsJsonPrimitive().isString()) {
-                    set.add(Identifier.of(entry.getValue().getAsString()));
+                    set.add(Identifier.parse(entry.getValue().getAsString()));
                 } else {
                     collectModels(set, entry.getValue());
                 }
@@ -285,7 +284,7 @@ public class SeasonDebugCommand {
                         String innerLast = innerSplit[innerSplit.length-1];
                         innerSplit[innerSplit.length-1] = "";
                         String innerJoin = String.join("/", innerSplit);
-                        textureMapJson.add(key, new JsonPrimitive(Identifier.of(value.getNamespace(),innerJoin + s.name().toLowerCase(Locale.ROOT) + "_" + innerLast).toString()));
+                        textureMapJson.add(key, new JsonPrimitive(Identifier.fromNamespaceAndPath(value.getNamespace(),innerJoin + s.name().toLowerCase(Locale.ROOT) + "_" + innerLast).toString()));
                     });
                     textureJson.add(s.name().toLowerCase(Locale.ROOT), textureMapJson);
                 }
@@ -341,7 +340,7 @@ public class SeasonDebugCommand {
 
 
     @SuppressWarnings("ResultOfMethodCallIgnored")
-    private static Text setBiomeColor(Identifier id, Season season, int color, String type)  {
+    private static Component setBiomeColor(Identifier id, Season season, int color, String type)  {
         Path gamePath = FabricLoader.getInstance().getGameDir();
         File resourcePath = new File(gamePath + File.separator + "resourcepacks" + File.separator + "seasons_debug" + File.separator + "assets" + File.separator + id.getNamespace() + File.separator + "seasons" + File.separator + type);
         resourcePath.mkdirs();
@@ -365,7 +364,7 @@ public class SeasonDebugCommand {
         }catch (Exception exception) {
             throw new RuntimeException(exception);
         }
-        return Text.literal("Successfully set "+id+" "+type+" color to "+color+" at "+biomeFile.getPath()).styled(style -> style.withColor(color).withClickEvent(new ClickEvent(ClickEvent.Action.COPY_TO_CLIPBOARD, Integer.toHexString(color))));
+        return Component.literal("Successfully set "+id+" "+type+" color to "+color+" at "+biomeFile.getPath()).withStyle(style -> style.withColor(color).withClickEvent(new ClickEvent.CopyToClipboard(Integer.toHexString(color))));
     }
 
     private static void createCrop(Identifier id)  {
@@ -406,7 +405,7 @@ public class SeasonDebugCommand {
             split[i] = s;
         }
         String translation = String.join(" ", split);
-        if(I18n.hasTranslation(translationKey)) {
+        if(Language.getInstance().has(translationKey)) {
             return false;
         }
         File dataPath = new File(gamePath + File.separator + "resourcepacks" + File.separator + "seasons_debug" + File.separator + "assets" + File.separator + id.getNamespace());

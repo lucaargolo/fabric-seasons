@@ -7,13 +7,12 @@ import io.github.lucaargolo.seasons.resources.GrassSeasonColors;
 import io.github.lucaargolo.seasons.utils.ColorsCache;
 import net.fabricmc.api.EnvType;
 import net.fabricmc.api.Environment;
-import net.minecraft.client.MinecraftClient;
-import net.minecraft.registry.RegistryKeys;
-import net.minecraft.util.Identifier;
-import net.minecraft.util.math.MathHelper;
-import net.minecraft.world.World;
-import net.minecraft.world.biome.Biome;
-import net.minecraft.world.biome.BiomeEffects;
+import net.minecraft.client.Minecraft;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.biome.BiomeSpecialEffects;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
@@ -26,28 +25,28 @@ import java.util.Optional;
 @Mixin(Biome.class)
 public abstract class BiomeMixin implements BiomeMixed {
 
-    @Shadow @Final public Biome.Weather weather;
-    @Shadow @Final private BiomeEffects effects;
+    @Shadow @Final private Biome.ClimateSettings climateSettings;
+    @Shadow @Final private BiomeSpecialEffects specialEffects;
 
-    @Shadow protected abstract int getDefaultGrassColor();
+    @Shadow protected abstract int getGrassColorFromTexture();
 
-    @Shadow protected abstract int getDefaultFoliageColor();
+    @Shadow protected abstract int getFoliageColorFromTexture();
 
-    private Biome.Weather originalWeather;
+    private Biome.ClimateSettings originalWeather;
 
     @SuppressWarnings({"ConstantConditions", "removal", "OptionalAssignedToNull"})
     @Environment(EnvType.CLIENT)
-    @Inject(at = @At("TAIL"), method = "getGrassColorAt", cancellable = true)
+    @Inject(at = @At("RETURN"), method = "getGrassColor", cancellable = true)
     public void getSeasonGrassColor(double x, double z, CallbackInfoReturnable<Integer> cir) {
         Biome biome = (Biome) ((Object) this);
         Optional<Integer> overridedColor;
         if(ColorsCache.hasGrassCache(biome)) {
             overridedColor = ColorsCache.getGrassCache(biome);
         }else {
-            overridedColor = effects.getGrassColor();
-            World world = MinecraftClient.getInstance().world;
+            overridedColor = specialEffects.grassColorOverride();
+            Level world = Minecraft.getInstance().level;
             if(world != null) {
-                Identifier biomeIdentifier = world.getRegistryManager().get(RegistryKeys.BIOME).getId(biome);
+                Identifier biomeIdentifier = world.registryAccess().lookupOrThrow(Registries.BIOME).getKey(biome);
                 Optional<Integer> seasonGrassColor = GrassSeasonColors.getSeasonGrassColor(biome, biomeIdentifier, FabricSeasons.getCurrentSeason());
                 if(seasonGrassColor.isPresent()) {
                     overridedColor = seasonGrassColor;
@@ -55,31 +54,31 @@ public abstract class BiomeMixin implements BiomeMixed {
             }
             ColorsCache.createGrassCache(biome, overridedColor);
         }
-        if(effects.getGrassColorModifier() == BiomeEffects.GrassColorModifier.SWAMP) {
+        if(specialEffects.grassColorModifier() == BiomeSpecialEffects.GrassColorModifier.SWAMP) {
             int swampColor1 = GrassSeasonColors.getSwampColor1(FabricSeasons.getCurrentSeason());
             int swampColor2 = GrassSeasonColors.getSwampColor2(FabricSeasons.getCurrentSeason());
 
-            double d = Biome.FOLIAGE_NOISE.sample(x * 0.0225D, z * 0.0225D, false);
+            double d = Biome.BIOME_INFO_NOISE.get(x * 0.0225D, z * 0.0225D);
             cir.setReturnValue(d < -0.1D ? swampColor1 : swampColor2);
         }else if(overridedColor != null){
-            Integer integer = overridedColor.orElseGet(this::getDefaultGrassColor);
-            cir.setReturnValue(effects.getGrassColorModifier().getModifiedGrassColor(x, z, integer));
+            Integer integer = overridedColor.orElseGet(this::getGrassColorFromTexture);
+            cir.setReturnValue(specialEffects.grassColorModifier().modifyColor(x, z, integer));
         }
     }
 
     @SuppressWarnings({"ConstantConditions", "OptionalAssignedToNull"})
     @Environment(EnvType.CLIENT)
-    @Inject(at = @At("TAIL"), method = "getFoliageColor", cancellable = true)
+    @Inject(at = @At("RETURN"), method = "getFoliageColor", cancellable = true)
     public void getSeasonFoliageColor(CallbackInfoReturnable<Integer> cir) {
         Biome biome = (Biome) ((Object) this);
         Optional<Integer> overridedColor;
         if(ColorsCache.hasFoliageCache(biome)) {
             overridedColor = ColorsCache.getFoliageCache(biome);
         }else{
-            overridedColor = effects.getFoliageColor();
-            World world = MinecraftClient.getInstance().world;
+            overridedColor = specialEffects.foliageColorOverride();
+            Level world = Minecraft.getInstance().level;
             if(world != null) {
-                Identifier biomeIdentifier = world.getRegistryManager().get(RegistryKeys.BIOME).getId(biome);
+                Identifier biomeIdentifier = world.registryAccess().lookupOrThrow(Registries.BIOME).getKey(biome);
                 Optional<Integer> seasonFoliageColor = FoliageSeasonColors.getSeasonFoliageColor(biome, biomeIdentifier, FabricSeasons.getCurrentSeason());
                 if(seasonFoliageColor.isPresent()) {
                     overridedColor = seasonFoliageColor;
@@ -88,46 +87,46 @@ public abstract class BiomeMixin implements BiomeMixed {
             ColorsCache.createFoliageCache(biome, overridedColor);
         }
         if(overridedColor != null) {
-            Integer integer = overridedColor.orElseGet(this::getDefaultFoliageColor);
+            Integer integer = overridedColor.orElseGet(this::getFoliageColorFromTexture);
             cir.setReturnValue(integer);
         }
     }
 
     @Environment(EnvType.CLIENT)
-    @Inject(at = @At("HEAD"), method = "getDefaultFoliageColor", cancellable = true)
+    @Inject(at = @At("HEAD"), method = "getFoliageColorFromTexture", cancellable = true)
     public void getSeasonDefaultFolliageColor(CallbackInfoReturnable<Integer> cir) {
         if(this.originalWeather != null) {
-            double originalTemperature = MathHelper.clamp(this.originalWeather.temperature(), 0.0F, 1.0F);
-            double originalDownfall = MathHelper.clamp(this.originalWeather.downfall(), 0.0F, 1.0F);
+            double originalTemperature = Math.clamp(this.originalWeather.temperature(), 0.0F, 1.0F);
+            double originalDownfall = Math.clamp(this.originalWeather.downfall(), 0.0F, 1.0F);
             cir.setReturnValue(FoliageSeasonColors.getColor(FabricSeasons.getCurrentSeason(), originalTemperature, originalDownfall));
         }else{
-            double temperature = MathHelper.clamp(this.weather.temperature(), 0.0F, 1.0F);
-            double downfall = MathHelper.clamp(this.weather.downfall(), 0.0F, 1.0F);
+            double temperature = Math.clamp(this.climateSettings.temperature(), 0.0F, 1.0F);
+            double downfall = Math.clamp(this.climateSettings.downfall(), 0.0F, 1.0F);
             cir.setReturnValue(FoliageSeasonColors.getColor(FabricSeasons.getCurrentSeason(), temperature, downfall));
         }
     }
 
     @Environment(EnvType.CLIENT)
-    @Inject(at = @At("HEAD"), method = "getDefaultGrassColor", cancellable = true)
+    @Inject(at = @At("HEAD"), method = "getGrassColorFromTexture", cancellable = true)
     public void getSeasonDefaultGrassColor(CallbackInfoReturnable<Integer> cir) {
         if(this.originalWeather != null) {
-            double d = MathHelper.clamp(this.originalWeather.temperature(), 0.0F, 1.0F);
-            double e = MathHelper.clamp(this.originalWeather.downfall(), 0.0F, 1.0F);
+            double d = Math.clamp(this.originalWeather.temperature(), 0.0F, 1.0F);
+            double e = Math.clamp(this.originalWeather.downfall(), 0.0F, 1.0F);
             cir.setReturnValue(GrassSeasonColors.getColor(FabricSeasons.getCurrentSeason(), d, e));
         }else{
-            double d = MathHelper.clamp(this.weather.temperature(), 0.0F, 1.0F);
-            double e = MathHelper.clamp(this.weather.downfall(), 0.0F, 1.0F);
+            double d = Math.clamp(this.climateSettings.temperature(), 0.0F, 1.0F);
+            double e = Math.clamp(this.climateSettings.downfall(), 0.0F, 1.0F);
             cir.setReturnValue(GrassSeasonColors.getColor(FabricSeasons.getCurrentSeason(), d, e));
         }
     }
 
     @Override
-    public Biome.Weather getOriginalWeather() {
+    public Biome.ClimateSettings getOriginalWeather() {
         return this.originalWeather;
     }
 
     @Override
-    public void setOriginalWeather(Biome.Weather originalWeather) {
+    public void setOriginalWeather(Biome.ClimateSettings originalWeather) {
         this.originalWeather = originalWeather;
     }
 }

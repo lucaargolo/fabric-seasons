@@ -2,23 +2,24 @@ package io.github.lucaargolo.seasons.utils;
 
 import io.github.lucaargolo.seasons.FabricSeasons;
 import it.unimi.dsi.fastutil.longs.Long2ObjectArrayMap;
-import net.minecraft.block.BlockState;
-import net.minecraft.nbt.NbtCompound;
-import net.minecraft.nbt.NbtOps;
-import net.minecraft.registry.RegistryWrapper;
-import net.minecraft.util.math.BlockPos;
-import net.minecraft.util.math.ChunkPos;
-import net.minecraft.world.PersistentState;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.saveddata.SavedData;
+import net.minecraft.world.level.saveddata.SavedDataType;
+import com.mojang.serialization.Codec;
+import java.util.HashMap;
+import java.util.Map;
 
 import static io.github.lucaargolo.seasons.FabricSeasons.MOD_NAME;
 
-public class ReplacedMeltablesState extends PersistentState {
+public class ReplacedMeltablesState extends SavedData {
 
     Long2ObjectArrayMap<Long2ObjectArrayMap<BlockState>> chunkToReplaced = new Long2ObjectArrayMap<>();
 
     public BlockState getReplaced(BlockPos blockPos) {
-        ChunkPos chunkPos = new ChunkPos(blockPos);
-        Long2ObjectArrayMap<BlockState> posToReplaced = chunkToReplaced.get(chunkPos.toLong());
+        ChunkPos chunkPos = ChunkPos.containing(blockPos);
+        Long2ObjectArrayMap<BlockState> posToReplaced = chunkToReplaced.get(chunkPos.pack());
         if(posToReplaced != null) {
             return posToReplaced.get(blockPos.asLong());
         }else{
@@ -27,64 +28,53 @@ public class ReplacedMeltablesState extends PersistentState {
     }
 
     public void setReplaced(BlockPos blockPos, BlockState replacedState) {
-        ChunkPos chunkPos = new ChunkPos(blockPos);
-        Long2ObjectArrayMap<BlockState> posToReplaced = chunkToReplaced.get(chunkPos.toLong());
+        ChunkPos chunkPos = ChunkPos.containing(blockPos);
+        Long2ObjectArrayMap<BlockState> posToReplaced = chunkToReplaced.get(chunkPos.pack());
         if(posToReplaced != null) {
             if(replacedState != null) {
                 posToReplaced.put(blockPos.asLong(), replacedState);
             }else{
                 posToReplaced.remove(blockPos.asLong());
                 if(posToReplaced.isEmpty()) {
-                    chunkToReplaced.remove(chunkPos.toLong());
+                    chunkToReplaced.remove(chunkPos.pack());
                 }
             }
         }else if(replacedState != null) {
             posToReplaced = new Long2ObjectArrayMap<>();
             posToReplaced.put(blockPos.asLong(), replacedState);
-            chunkToReplaced.put(chunkPos.toLong(), posToReplaced);
+            chunkToReplaced.put(chunkPos.pack(), posToReplaced);
         }
-        markDirty();
+        setDirty();
     }
 
-    @Override
-    public NbtCompound writeNbt(NbtCompound nbt, RegistryWrapper.WrapperLookup registryLookup) {
-        chunkToReplaced.long2ObjectEntrySet().fastForEach(entry -> {
-            if(!entry.getValue().isEmpty()) {
-                NbtCompound innerNbt = new NbtCompound();
-                entry.getValue().long2ObjectEntrySet().fastForEach(innerEntry -> {
-                    BlockState.CODEC.encode(innerEntry.getValue(), NbtOps.INSTANCE, NbtOps.INSTANCE.empty()).ifSuccess((element) -> {
-                        innerNbt.put(innerEntry.getLongKey() + "", element);
-                    });
-                });
-                nbt.put(entry.getLongKey() + "", innerNbt);
-            }
-        });
-        return nbt;
-    }
-    
-    public static ReplacedMeltablesState createFromNbt(NbtCompound nbt, RegistryWrapper.WrapperLookup registryLookup) {
+    private static ReplacedMeltablesState fromMap(Map<String, Map<String, BlockState>> map) {
         ReplacedMeltablesState state = new ReplacedMeltablesState();
-        nbt.getKeys().forEach(key -> {
+        map.forEach((key, inner) -> {
             try {
-                long longKey = Long.parseLong(key);
                 Long2ObjectArrayMap<BlockState> posToReplaced = new Long2ObjectArrayMap<>();
-                NbtCompound innerNbt = nbt.getCompound(key);
-                innerNbt.getKeys().forEach(innerKey -> {
-                    long innerLongKey = Long.parseLong(innerKey);
-                    BlockState.CODEC.decode(NbtOps.INSTANCE, innerNbt.get(innerKey)).ifSuccess((pair) -> {
-                        BlockState replacedState = pair.getFirst();
-                        posToReplaced.put(innerLongKey, replacedState);
-                    });
-                });
-                state.chunkToReplaced.put(longKey, posToReplaced);
+                inner.forEach((innerKey, replacedState) -> posToReplaced.put(Long.parseLong(innerKey), replacedState));
+                state.chunkToReplaced.put(Long.parseLong(key), posToReplaced);
             }catch (NumberFormatException exception) {
                 FabricSeasons.LOGGER.error("["+MOD_NAME+"] Error reading replaced meltable blocks at "+key, exception);
             }
         });
         return state;
     }
-    
-    public static PersistentState.Type<ReplacedMeltablesState> getPersistentStateType() {
-        return new PersistentState.Type<>(ReplacedMeltablesState::new, ReplacedMeltablesState::createFromNbt, null);
+
+    private Map<String, Map<String, BlockState>> toMap() {
+        Map<String, Map<String, BlockState>> map = new HashMap<>();
+        chunkToReplaced.long2ObjectEntrySet().fastForEach(entry -> {
+            if(!entry.getValue().isEmpty()) {
+                Map<String, BlockState> inner = new HashMap<>();
+                entry.getValue().long2ObjectEntrySet().fastForEach(innerEntry -> inner.put(Long.toString(innerEntry.getLongKey()), innerEntry.getValue()));
+                map.put(Long.toString(entry.getLongKey()), inner);
+            }
+        });
+        return map;
     }
+
+    // Same layout as the 1.21 NBT file: chunk key, then block position key, then the replaced block state.
+    public static final Codec<ReplacedMeltablesState> CODEC = Codec.unboundedMap(Codec.STRING, Codec.unboundedMap(Codec.STRING, BlockState.CODEC)).xmap(ReplacedMeltablesState::fromMap, ReplacedMeltablesState::toMap);
+
+    public static final SavedDataType<ReplacedMeltablesState> TYPE = new SavedDataType<>(FabricSeasons.identifier("replaced_meltables"), ReplacedMeltablesState::new, CODEC, null);
 }

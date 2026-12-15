@@ -1,12 +1,12 @@
 package io.github.lucaargolo.seasons.mixed;
 
-import net.minecraft.world.biome.Biome;
+import net.minecraft.world.level.biome.Biome;
 
 public interface BiomeMixed {
 
-    Biome.Weather getOriginalWeather();
+    Biome.ClimateSettings getOriginalWeather();
 
-    void setOriginalWeather(Biome.Weather originalWeather);
+    void setOriginalWeather(Biome.ClimateSettings originalWeather);
 
 
 }

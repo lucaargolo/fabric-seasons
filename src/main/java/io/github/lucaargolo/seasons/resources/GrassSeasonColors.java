@@ -4,13 +4,12 @@ import com.google.gson.JsonParser;
 import io.github.lucaargolo.seasons.FabricSeasons;
 import io.github.lucaargolo.seasons.utils.Season;
 import io.github.lucaargolo.seasons.utils.SeasonColor;
-import net.fabricmc.fabric.api.resource.SimpleSynchronousResourceReloadListener;
-import net.minecraft.client.util.RawTextureDataLoader;
-import net.minecraft.resource.Resource;
-import net.minecraft.resource.ResourceManager;
-import net.minecraft.util.Identifier;
-import net.minecraft.world.biome.Biome;
-
+import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
+import net.minecraft.client.resources.LegacyStuffWrapper;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.packs.resources.Resource;
+import net.minecraft.server.packs.resources.ResourceManager;
+import net.minecraft.world.level.biome.Biome;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
@@ -19,7 +18,7 @@ import java.util.Optional;
 
 import static io.github.lucaargolo.seasons.FabricSeasons.MOD_NAME;
 
-public class GrassSeasonColors implements SimpleSynchronousResourceReloadListener {
+public class GrassSeasonColors implements ResourceManagerReloadListener {
 
     private static final Identifier SPRING_GRASS_COLORMAP = FabricSeasons.identifier("textures/colormap/spring_grass.png");
     private static final Identifier SUMMER_GRASS_COLORMAP = FabricSeasons.identifier("textures/colormap/summer_grass.png");
@@ -66,29 +65,27 @@ public class GrassSeasonColors implements SimpleSynchronousResourceReloadListene
     public static int getSwampColor2(Season season) {
         return minecraftSwampGrass2.getColor(season);
     }
-
-    @Override
     public Identifier getFabricId() {
         return FabricSeasons.identifier("grass_season_colors");
     }
 
     @SuppressWarnings("deprecation")
     @Override
-    public void reload(ResourceManager manager) {
+    public void onResourceManagerReload(ResourceManager manager) {
         try{
             Resource swampGrass1 = manager.getResource(FabricSeasons.identifier("hardcoded/grass/swamp1.json")).orElseThrow();
-            minecraftSwampGrass1 = new SeasonColor(JsonParser.parseReader(new InputStreamReader(swampGrass1.getInputStream(), StandardCharsets.UTF_8)));
+            minecraftSwampGrass1 = new SeasonColor(JsonParser.parseReader(new InputStreamReader(swampGrass1.open(), StandardCharsets.UTF_8)));
             Resource swampGrass2 = manager.getResource(FabricSeasons.identifier("hardcoded/grass/swamp2.json")).orElseThrow();
-            minecraftSwampGrass2 = new SeasonColor(JsonParser.parseReader(new InputStreamReader(swampGrass2.getInputStream(), StandardCharsets.UTF_8)));
+            minecraftSwampGrass2 = new SeasonColor(JsonParser.parseReader(new InputStreamReader(swampGrass2.open(), StandardCharsets.UTF_8)));
         }catch (Exception e) {
             FabricSeasons.LOGGER.error("["+MOD_NAME+"] Failed to load hardcoded grass colors", e);
         }
         grassColorMap.clear();
-        manager.findResources("seasons/grass", id -> id.getPath().endsWith(".json")).forEach((id, resource) -> {
+        manager.listResources("seasons/grass", id -> id.getPath().endsWith(".json")).forEach((id, resource) -> {
             String[] split = id.getPath().split("/");
-            Identifier biomeIdentifier = Identifier.of(id.getNamespace(), split[split.length-1].replace(".json", ""));
+            Identifier biomeIdentifier = Identifier.fromNamespaceAndPath(id.getNamespace(), split[split.length-1].replace(".json", ""));
             try {
-                SeasonColor colors = new SeasonColor(JsonParser.parseReader(new InputStreamReader(resource.getInputStream(), StandardCharsets.UTF_8)));
+                SeasonColor colors = new SeasonColor(JsonParser.parseReader(new InputStreamReader(resource.open(), StandardCharsets.UTF_8)));
                 grassColorMap.put(biomeIdentifier, colors);
             }catch(Exception e) {
                 FabricSeasons.LOGGER.error("["+MOD_NAME+"] Failed to load biome grass colors for: "+biomeIdentifier, e);
@@ -98,10 +95,10 @@ public class GrassSeasonColors implements SimpleSynchronousResourceReloadListene
             FabricSeasons.LOGGER.info("["+MOD_NAME+"] Successfully loaded "+grassColorMap.size()+" custom grass colors.");
         }
         try {
-            springColorMap = RawTextureDataLoader.loadRawTextureData(manager, SPRING_GRASS_COLORMAP);
-            summerColorMap = RawTextureDataLoader.loadRawTextureData(manager, SUMMER_GRASS_COLORMAP);
-            fallColorMap = RawTextureDataLoader.loadRawTextureData(manager, FALL_GRASS_COLORMAP);
-            winterColorMap = RawTextureDataLoader.loadRawTextureData(manager, WINTER_GRASS_COLORMAP);
+            springColorMap = LegacyStuffWrapper.getPixels(manager, SPRING_GRASS_COLORMAP);
+            summerColorMap = LegacyStuffWrapper.getPixels(manager, SUMMER_GRASS_COLORMAP);
+            fallColorMap = LegacyStuffWrapper.getPixels(manager, FALL_GRASS_COLORMAP);
+            winterColorMap = LegacyStuffWrapper.getPixels(manager, WINTER_GRASS_COLORMAP);
         } catch (IOException e) {
             FabricSeasons.LOGGER.error("["+MOD_NAME+"] Failed to load foliage color texture", e);
         }

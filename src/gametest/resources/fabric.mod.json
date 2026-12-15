@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "seasons-test",
+  "version": "1.0.0",
+  "name": "Fabric Seasons client gametest",
+  "environment": "*",
+  "entrypoints": {
+    "fabric-client-gametest": [
+      "io.github.lucaargolo.seasons.test.SeasonsClientTest"
+    ]
+  },
+  "depends": {
+    "seasons": "*"
+  }
+}

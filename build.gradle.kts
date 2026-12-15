@@ -14,9 +14,10 @@ buildscript {
 
 plugins {
     id("maven-publish")
-    id("fabric-loom")
+    id("idea")
+    id("net.fabricmc.fabric-loom")
     id("org.ajoberstar.grgit")
-    id("com.matthewprenger.cursegradle")
+    id("io.github.CDAGaming.cursegradle")
     id("com.modrinth.minotaur")
 }
 
@@ -25,17 +26,17 @@ operator fun Project.get(property: String): String {
 }
 
 java {
-    sourceCompatibility = JavaVersion.VERSION_17
-    targetCompatibility = JavaVersion.VERSION_17
+    sourceCompatibility = JavaVersion.VERSION_25
+    targetCompatibility = JavaVersion.VERSION_25
 }
 
 version = project["mod_version"]
 group = project["maven_group"]
 
 val environment: Map<String, String> = System.getenv()
-val releaseName = "${name.split("-").joinToString(" ") { it.capitalize() }} ${(version as String).split("+")[0]}"
+val releaseName = "${name.split("-").joinToString(" ") { it.replaceFirstChar(Char::uppercase) }} ${(version as String).split("+")[0]}"
 val releaseType = (version as String).split("+")[0].split("-").let { if(it.size > 1) if(it[1] == "BETA" || it[1] == "ALPHA") it[1] else "ALPHA" else "RELEASE" }
-val releaseFile = "${buildDir}/libs/${base.archivesName.get()}-${version}.jar"
+val releaseFile = layout.buildDirectory.file("libs/${base.archivesName.get()}-${version}.jar").get().asFile
 val cfGameVersion = (version as String).split("+")[1].let{ if(!project["minecraft_version"].contains("-") && project["minecraft_version"].startsWith(it)) project["minecraft_version"] else "$it-Snapshot"}
 
 fun getChangeLog(): String {
@@ -57,6 +58,22 @@ fun getBranch(): String {
 
 loom {
     accessWidenerPath.set(file("src/main/resources/seasons.accesswidener"))
+
+    mods {
+        register("seasons") {
+            sourceSet(sourceSets["main"])
+        }
+    }
+}
+
+fabricApi {
+    configureTests {
+        createSourceSet = true
+        modId = "seasons-test"
+        enableGameTests = false
+        enableClientGameTests = true
+        eula = true
+    }
 }
 
 repositories {
@@ -68,22 +85,16 @@ repositories {
         name = "TerraformersMC"
         url = uri("https://maven.terraformersmc.com/releases")
     }
-    maven {
-        name = "Shedaniel"
-        url = uri("https://maven.shedaniel.me/")
-    }
     mavenLocal()
 }
 
 dependencies {
     minecraft("com.mojang:minecraft:${project["minecraft_version"]}")
-    mappings("net.fabricmc:yarn:${project["yarn_mappings"]}:v2")
 
-    modImplementation("net.fabricmc:fabric-loader:${project["loader_version"]}")
-    modImplementation("net.fabricmc.fabric-api:fabric-api:${project["fabric_version"]}")
+    implementation("net.fabricmc:fabric-loader:${project["loader_version"]}")
+    implementation("net.fabricmc.fabric-api:fabric-api:${project["fabric_version"]}")
 
-    modRuntimeOnly("com.terraformersmc:modmenu:${project["modmenu_version"]}")
-    modRuntimeOnly("me.shedaniel:RoughlyEnoughItems-fabric:${project["rei_version"]}")
+    localRuntime("com.terraformersmc:modmenu:${project["modmenu_version"]}")
 }
 
 configurations.all {
@@ -109,7 +120,7 @@ tasks.processResources {
 
 tasks.withType<JavaCompile> {
     options.encoding = "UTF-8"
-    options.release.set(17)
+    options.release.set(25)
 }
 
 java {
@@ -121,8 +132,8 @@ tasks.jar {
 }
 
 //Github publishing
-task("github") {
-    dependsOn(tasks.remapJar)
+tasks.register("github") {
+    dependsOn(tasks.jar)
     group = "upload"
 
     onlyIf { environment.containsKey("GITHUB_TOKEN") }
@@ -137,35 +148,37 @@ task("github") {
         releaseBuilder.commitish(getBranch())
 
         val ghRelease = releaseBuilder.create()
-        ghRelease.uploadAsset(file(releaseFile), "application/java-archive")
+        ghRelease.uploadAsset(releaseFile, "application/java-archive")
     }
 }
 
 //Curseforge publishing
+val curseReleaseType = releaseType.lowercase()
+
 curseforge {
     environment["CURSEFORGE_API_KEY"]?.let { apiKey = it }
 
-    project(closureOf<CurseProject> {
+    project(Action<CurseProject> {
         id = project["curseforge_id"]
         changelog = getChangeLog()
-        releaseType = this@Build_gradle.releaseType.toLowerCase()
+        releaseType = curseReleaseType
         addGameVersion(cfGameVersion)
         addGameVersion("Fabric")
 
-        mainArtifact(file(releaseFile), closureOf<CurseArtifact> {
+        mainArtifact(releaseFile, Action<CurseArtifact> {
             displayName = releaseName
-            relations(closureOf<CurseRelation> {
+            relations(Action<CurseRelation> {
                 requiredDependency("fabric-api")
             })
         })
 
         afterEvaluate {
-            uploadTask.dependsOn("remapJar")
+            uploadTask.dependsOn("jar")
         }
 
     })
 
-    options(closureOf<Options> {
+    options(Action<Options> {
         forgeGradleIntegration = false
     })
 }
@@ -179,9 +192,9 @@ modrinth {
 
     versionNumber.set(version as String)
     versionName.set(releaseName)
-    versionType.set(releaseType.toLowerCase())
+    versionType.set(releaseType.lowercase())
 
-    uploadFile.set(tasks.remapJar.get())
+    uploadFile.set(tasks.jar.get())
 
     gameVersions.add(project["minecraft_version"])
     loaders.add("fabric")

@@ -2,7 +2,7 @@
   "required": true,
   "minVersion": "0.8",
   "package": "io.github.lucaargolo.seasons.mixin",
-  "compatibilityLevel": "JAVA_21",
+  "compatibilityLevel": "JAVA_25",
   "mixins": [
     "AbstractBlockMixin",
     "AnimalEntityMixin",
@@ -19,12 +19,6 @@
   "client": [
     "BiomeColorsMixin",
     "BlockColorsMixin",
-    "BlockModelsMixin",
-    "ItemMixin",
-    "ItemModelsMixin",
-    "JsonUnbakedModelMixin",
-    "ModelLoaderMixin",
-    "MultipartBakedModelBuilderMixin",
     "WorldRendererMixin"
   ],
   "injectors": {

@@ -1,22 +1,21 @@
 package io.github.lucaargolo.seasons.utils;
 
 import io.github.lucaargolo.seasons.FabricSeasons;
-import net.minecraft.util.Formatting;
-import net.minecraft.util.StringIdentifiable;
-
 import java.util.Locale;
+import net.minecraft.ChatFormatting;
+import net.minecraft.util.StringRepresentable;
 
-public enum Season implements StringIdentifiable {
-    SPRING(2, Formatting.GREEN, Formatting.DARK_GREEN),
-    SUMMER(3, Formatting.GOLD, Formatting.GOLD),
-    FALL(1, Formatting.RED, Formatting.RED),
-    WINTER(0, Formatting.AQUA, Formatting.DARK_AQUA);
+public enum Season implements StringRepresentable {
+    SPRING(2, ChatFormatting.GREEN, ChatFormatting.DARK_GREEN),
+    SUMMER(3, ChatFormatting.GOLD, ChatFormatting.GOLD),
+    FALL(1, ChatFormatting.RED, ChatFormatting.RED),
+    WINTER(0, ChatFormatting.AQUA, ChatFormatting.DARK_AQUA);
 
     private final int temperature;
-    private final Formatting formatting;
-    private final Formatting darkFormatting;
+    private final ChatFormatting formatting;
+    private final ChatFormatting darkFormatting;
 
-    Season(int temperature, Formatting formatting, Formatting darkFormatting) {
+    Season(int temperature, ChatFormatting formatting, ChatFormatting darkFormatting) {
         this.temperature = temperature;
         this.formatting = formatting;
         this.darkFormatting = darkFormatting;
@@ -26,11 +25,11 @@ public enum Season implements StringIdentifiable {
         return temperature;
     }
 
-    public Formatting getFormatting() {
+    public ChatFormatting getFormatting() {
         return formatting;
     }
 
-    public Formatting getDarkFormatting() {
+    public ChatFormatting getDarkFormatting() {
         return darkFormatting;
     }
 
@@ -39,7 +38,7 @@ public enum Season implements StringIdentifiable {
     }
 
     @Override
-    public String asString() {
+    public String getSerializedName() {
         return name().toLowerCase(Locale.ROOT);
     }
 
